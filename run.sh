@@ -65,7 +65,7 @@ summary() {
 case "$RUNTIME" in
 # ---------------------------------------------------------------- podman
 podman)
-	podman build -v "$ARTCRAFT_CACHE":/cache:Z -t localhost/agent-hub:latest -f Containerfile .
+	podman build -t localhost/agent-hub:latest -f Containerfile .
 	podman rm -f "$NAME" >/dev/null 2>&1 || true
 	# keep-id: files the container writes in the bind mounts belong to you on the host
 	podman run -d --name "$NAME" --userns=keep-id:uid=1000,gid=1000 \
@@ -77,8 +77,7 @@ podman)
 # ---------------------------------------------------------------- docker / nerdctl
 docker | nerdctl)
 	RT=$RUNTIME
-	# (docker/nerdctl builds can't mount the host download cache; their layer cache keeps the
-	# ArtCraft stage until artcraft/releases.txt or fetch.sh change)
+	# ArtCraft downloads persist in the build cache (RUN --mount=type=cache in the Containerfile)
 	"$RT" build -t agent-hub:latest -f Containerfile .
 	"$RT" rm -f "$NAME" >/dev/null 2>&1 || true
 	USER_ARGS=()
@@ -132,15 +131,15 @@ TXT
 	ln -sf "$PWD/scripts/agent-hub.mjs" "$DATA/bin/agent-hub"
 	chmod +x scripts/agent-hub.mjs
 
-	# ArtCraft apps (optional): needs curl, unzip, brotli, gzip and x86_64
+	# ArtCraft apps (optional, x86_64 only): downloaded and unpacked by Node, no extra tools needed
 	if [ "${ARTCRAFT:-1}" = 0 ]; then
 		warn "ARTCRAFT=0: skipping the ArtCraft apps."
 	elif [ ! -d "$ART/bin" ]; then
-		if [ "$(uname -m)" = x86_64 ] && command -v curl >/dev/null && command -v unzip >/dev/null && command -v brotli >/dev/null; then
+		if [ "$(uname -m)" = x86_64 ]; then
 			say "Installing ArtCraft apps into $ART"
-			ARTCRAFT_CACHE="$ARTCRAFT_CACHE" bash artcraft/fetch.sh artcraft/releases.txt "$ART"
+			ARTCRAFT_CACHE="$ARTCRAFT_CACHE" node artcraft/fetch.mjs artcraft/releases.txt "$ART"
 		else
-			warn "skipping ArtCraft apps (need x86_64 plus curl, unzip and brotli); agents won't have them."
+			warn "skipping ArtCraft apps (release binaries are x86_64 only); agents won't have them."
 		fi
 	fi
 	for cli in claude opencode; do

@@ -111,7 +111,7 @@ build_image() {
 	say "Building the image (first build downloads ~1.5 GB of ArtCraft releases, cached in $CACHE)"
 	mkdir -p "$CACHE"
 	if [ "$RUNTIME" = podman ]; then
-		podman build -v "$CACHE":/cache:Z -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
+		podman build -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
 	else
 		docker build -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
 	fi
