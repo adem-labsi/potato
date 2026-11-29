@@ -1,12 +1,25 @@
+# Build context for docker AND podman (podman reads .dockerignore too).
+# Patterns match from the project root only.
+
+# runtime data and local settings: never part of the image (and they grow)
+users
+shared
+scratchpad
+workspace
+.data
+.hub.env
+**/*.part-*
+agent-hub.tar.gz
+
+# local build output and tooling
 node_modules
 .svelte-kit
 build
-.data
 .git
-workspace
-shared
-scratchpad
 .claude
+.vscode
+
+# docs and deployment scripts aren't needed to build the image
+*.md
+deploy
 design-system
-.hub.env
-users

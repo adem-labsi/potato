@@ -3,8 +3,13 @@ FROM docker.io/library/node:22-bookworm-slim AS build
 RUN corepack enable && corepack prepare pnpm@latest --activate
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
-COPY . .
+# the pnpm store survives rebuilds, so a lockfile change only downloads what changed
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store,id=potato-pnpm \
+    pnpm install --frozen-lockfile
+# only what the app build reads: editing docs, scripts or ArtCraft settings doesn't rebuild the app
+COPY vite.config.ts tsconfig.json ./
+COPY static ./static
+COPY src ./src
 RUN pnpm build && pnpm prune --prod
 
 # ---------- ArtCraft apps (prebuilt GitHub release binaries, checksum-verified) ----------
