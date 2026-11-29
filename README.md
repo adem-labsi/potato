@@ -38,14 +38,26 @@ podman.
 | Users (admin) | `/admin/users` |
 | Account | `/account` |
 
-## Run locally (podman)
+## Run locally
 
-    ./run.sh          # build the image and start container "agent-hub" on http://localhost:3000
+    ./run.sh          # build and start Agent Hub on http://localhost:3000
+
+`run.sh` uses the first runtime it finds that works: **podman**, then **docker**, then **nerdctl**. Without
+any of them it offers to run **natively** with Node.js 22+ and pnpm. In that case the agents run directly on
+your machine with no sandbox, so it asks first (`ALLOW_NATIVE=1` skips the question; `ARTCRAFT=0` skips the
+app download). Force a runtime with `RUNTIME=podman|docker|nerdctl|native ./run.sh`.
+
+| Runtime | How files you share with the container stay yours |
+|---|---|
+| podman | `--userns=keep-id` maps the container user to you |
+| docker / nerdctl | the container runs as your uid, or as root in rootless mode (that root is you on the host) |
+| native | runs as you; data in `./.data` |
 
 Sign in as **admin / admin** the first time (or set `ADMIN_PASSWORD` before the first start), then
 change the password under your name → Account.
 
-`run.sh` reads optional local settings from `.hub.env`, which is never committed:
+`run.sh` reads optional local settings from `.hub.env` (never committed). Variables you set on the command line
+override the file:
 
     BIND=0.0.0.0                     # listen on the LAN instead of 127.0.0.1 only
     PORT=3000
