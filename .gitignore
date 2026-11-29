@@ -1,0 +1,37 @@
+node_modules
+
+# Output
+.output
+.vercel
+.netlify
+.wrangler
+.cloudflare
+/.svelte-kit
+/build
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+.env.*
+!.env.example
+!.env.test
+
+# Vite
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# Agent Hub: local settings and runtime data (never commit)
+.hub.env
+/.data/
+/workspace/
+/shared/
+/users/
+/scratchpad/
+/agent-hub.tar.gz
+*.part-*
+
+# third-party Claude skills used while designing the UI (install them yourself, see README)
+/.claude/
