@@ -1,0 +1,380 @@
+/* Agent Hub — styled to sit next to the ArtCraft apps (WordCraft, FilmCraft, …): neutral charcoal
+   chrome, panel tab strips, Inter at 13px, small radii, ArtCraft blue for actions and selection.
+   Colours sampled from the apps' web builds; structure/accessibility rules from
+   design-system/agent-hub/MASTER.md (UI/UX Pro Max). */
+:root {
+	color-scheme: dark;
+
+	/* chrome & surfaces (ArtCraft greys) */
+	--bg: #1b1b1b; /* canvas behind documents */
+	--surface: #242424; /* window chrome, menu bar, status bar, panels */
+	--card: #2d2d2d; /* ribbon / panel content blocks */
+	--raised: #3d3d3d; /* dialogs */
+	--muted: #3a3a3a; /* hover */
+	--strip: #383838; /* panel tab strip */
+	--tab-active: #545454; /* selected panel tab */
+	--input: #161616; /* text fields */
+	--line: #2f2f2f; /* panel separators */
+	--line-strong: #4a4a4a; /* control borders */
+
+	/* text */
+	--fg: #ededed;
+	--fg-2: #c9c9c9;
+	--fg-muted: #9a9a9a;
+
+	/* ArtCraft blue */
+	--accent: #4074e0;
+	--accent-hover: #4f82ec;
+	--select: #336bde;
+	--accent-soft: #7992f0;
+	--on-accent: #ffffff;
+
+	/* status */
+	--ok: #3ecf8e;
+	--info: #6f9bff;
+	--warn: #f0a030;
+	--danger: #e5534b;
+	--relay: #b39dfa;
+	--ring: #8fb3ff;
+
+	--user-bubble: #2c3d63;
+	--relay-bubble: #3a3157;
+
+	/* type */
+	--font-heading: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+	--font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+	--font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+	--text-xs: 12px;
+	--text-sm: 12.5px;
+	--text-md: 13px;
+	--text-lg: 15px;
+
+	--space-1: 4px;
+	--space-2: 8px;
+	--space-3: 12px;
+	--space-4: 16px;
+	--space-5: 24px;
+	--space-6: 32px;
+
+	--radius-sm: 4px;
+	--radius: 5px;
+	--radius-lg: 6px;
+
+	/* motion: ease-out, < 300ms */
+	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--dur-press: 120ms;
+	--dur-fast: 160ms;
+	--dur-panel: 220ms;
+
+	--control-h: 28px;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	height: 100%;
+}
+
+body {
+	background: var(--bg);
+	color: var(--fg);
+	font: 400 var(--text-md) / 1.45 var(--font-body);
+	font-feature-settings: 'cv11', 'ss01';
+	-webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+	font-family: var(--font-heading);
+	font-weight: 600;
+	margin: 0;
+}
+
+a {
+	color: var(--info);
+}
+
+code,
+pre,
+kbd {
+	font-family: var(--font-mono);
+	font-size: 0.9em;
+}
+
+code {
+	background: var(--input);
+	border: 1px solid var(--line);
+	padding: 0 4px;
+	border-radius: 3px;
+}
+
+kbd {
+	border: 1px solid var(--line-strong);
+	border-bottom-width: 2px;
+	border-radius: 3px;
+	padding: 0 4px;
+	font-size: 11px;
+	color: var(--fg-2);
+	background: var(--card);
+}
+
+:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 1px;
+}
+
+::selection {
+	background: color-mix(in srgb, var(--select) 55%, transparent);
+}
+
+/* ---------- buttons (ArtCraft: flat grey, blue pill for the main action) ---------- */
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: var(--control-h);
+	padding: 0 10px;
+	border-radius: var(--radius-sm);
+	border: 1px solid var(--line-strong);
+	background: var(--card);
+	color: var(--fg);
+	font: 500 var(--text-sm) / 1 var(--font-body);
+	cursor: pointer;
+	white-space: nowrap;
+	user-select: none;
+	text-decoration: none;
+	transition:
+		background-color var(--dur-fast) var(--ease-out),
+		border-color var(--dur-fast) var(--ease-out),
+		transform var(--dur-press) var(--ease-out);
+}
+.btn:hover:not(:disabled) {
+	background: var(--muted);
+}
+.btn:active:not(:disabled) {
+	transform: scale(0.97);
+}
+.btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.btn.primary {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--on-accent);
+	font-weight: 600;
+	border-radius: 999px;
+	padding: 0 14px;
+}
+.btn.primary:hover:not(:disabled) {
+	background: var(--accent-hover);
+	border-color: var(--accent-hover);
+}
+.btn.ghost {
+	background: transparent;
+	border-color: transparent;
+	color: var(--fg-2);
+}
+.btn.ghost:hover:not(:disabled) {
+	background: var(--muted);
+	color: var(--fg);
+}
+.btn.danger {
+	color: #ff9b94;
+}
+.btn.icon-only {
+	width: var(--control-h);
+	padding: 0;
+}
+.btn.sm {
+	--control-h: 24px;
+	font-size: var(--text-xs);
+}
+
+/* ---------- form fields ---------- */
+.field {
+	display: grid;
+	gap: var(--space-1);
+}
+.field > .label {
+	font-size: var(--text-xs);
+	font-weight: 600;
+	color: var(--fg-2);
+}
+.field > .help {
+	font-size: var(--text-xs);
+	color: var(--fg-muted);
+}
+.input,
+textarea.input {
+	width: 100%;
+	background: var(--input);
+	color: var(--fg);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--radius-sm);
+	padding: 6px 9px;
+	font: inherit;
+	transition: border-color var(--dur-fast) var(--ease-out);
+}
+.input:focus-visible {
+	outline: none;
+	border-color: var(--select);
+	box-shadow: 0 0 0 1px var(--select);
+}
+
+/* ---------- ArtCraft panel: tab strip + body ---------- */
+.panel {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	background: var(--surface);
+	border: 1px solid var(--line);
+}
+.panel-strip {
+	display: flex;
+	align-items: stretch;
+	gap: 2px;
+	min-height: 30px;
+	padding: 0 4px 0 0;
+	background: var(--strip);
+	border-bottom: 1px solid var(--line);
+}
+.panel-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 12px;
+	background: transparent;
+	border: 0;
+	color: var(--fg-2);
+	font: 500 var(--text-sm) var(--font-body);
+	white-space: nowrap;
+	cursor: pointer;
+	text-decoration: none;
+}
+.panel-tab:hover {
+	color: var(--fg);
+}
+.panel-tab[aria-selected='true'],
+.panel-tab.on {
+	background: var(--tab-active);
+	color: var(--fg);
+}
+.panel-tools {
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+/* ---------- status dot + badges ---------- */
+.dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	flex: none;
+	background: var(--fg-muted);
+}
+.tone-ok .dot,
+.dot.tone-ok {
+	background: var(--ok);
+}
+.tone-busy .dot,
+.dot.tone-busy {
+	background: var(--info);
+	animation: pulse 1.2s ease-in-out infinite;
+}
+.tone-limit .dot,
+.dot.tone-limit {
+	background: var(--warn);
+}
+.tone-off .dot,
+.dot.tone-off {
+	background: var(--danger);
+}
+.tone-limit {
+	color: var(--warn);
+}
+@keyframes pulse {
+	50% {
+		opacity: 0.35;
+	}
+}
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+.spinner {
+	width: 12px;
+	height: 12px;
+	flex: none;
+	border-radius: 50%;
+	border: 2px solid color-mix(in srgb, var(--info) 30%, transparent);
+	border-top-color: var(--info);
+	animation: spin 0.8s linear infinite;
+}
+
+.badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 18px;
+	padding: 0 7px;
+	border-radius: 999px;
+	font: 600 11px / 1 var(--font-body);
+	border: 1px solid var(--line-strong);
+	color: var(--fg-2);
+	white-space: nowrap;
+}
+.badge.accent {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: var(--on-accent);
+}
+.badge.ok {
+	border-color: color-mix(in srgb, var(--ok) 60%, transparent);
+	color: #9ff0c9;
+}
+.badge.warn {
+	border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+	color: #ffd18a;
+}
+
+.visually-hidden {
+	position: absolute !important;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+* {
+	scrollbar-width: thin;
+	scrollbar-color: #565656 transparent;
+}
+
+@media (pointer: coarse) {
+	:root {
+		--control-h: 44px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
+}
