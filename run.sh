@@ -62,10 +62,45 @@ summary() {
 	echo "    First sign-in: admin / ${ADMIN_PASSWORD:-admin} (change it under your name → Account)"
 }
 
+# ---------------------------------------------------------------- ArtCraft: local binaries first
+# GitHub can be very slow, so builds use ArtCraft binaries already on this machine when possible:
+#   ARTCRAFT_LOCAL (default ~/.cache/potato/artcraft-root) holds opt/artcraft/{bin,web,icons}.
+#   If it's empty, it's filled from an Agent Hub image built earlier. ARTCRAFT_DOWNLOAD=1 forces a
+#   fresh download from GitHub (e.g. after changing artcraft/releases.txt).
+ARTCRAFT_LOCAL=${ARTCRAFT_LOCAL:-$HOME/.cache/potato/artcraft-root}
+ART_BUILD=()
+artcraft_source() { # $1 = runtime, $2 = existing image name
+	local rt=$1 img=$2
+	if [ "${ARTCRAFT_DOWNLOAD:-0}" = 1 ]; then
+		say "ArtCraft: downloading releases from GitHub (ARTCRAFT_DOWNLOAD=1)"
+		return
+	fi
+	if [ ! -x "$ARTCRAFT_LOCAL/opt/artcraft/bin/wordcraft-cli" ] && "$rt" image inspect "$img" >/dev/null 2>&1; then
+		say "ArtCraft: copying the binaries out of the existing image into $ARTCRAFT_LOCAL"
+		local cid tmp="$ARTCRAFT_LOCAL.tmp"
+		rm -rf "$tmp" && mkdir -p "$tmp/opt"
+		cid=$("$rt" create "$img" true)
+		if "$rt" cp "$cid:/opt/artcraft" "$tmp/opt/" && [ -x "$tmp/opt/artcraft/bin/wordcraft-cli" ]; then
+			rm -rf "$ARTCRAFT_LOCAL" && mv "$tmp" "$ARTCRAFT_LOCAL"
+		else
+			warn "couldn't copy ArtCraft out of $img"; rm -rf "$tmp"
+		fi
+		"$rt" rm "$cid" >/dev/null 2>&1 || true
+	fi
+	if [ -x "$ARTCRAFT_LOCAL/opt/artcraft/bin/wordcraft-cli" ]; then
+		say "ArtCraft: using local binaries from $ARTCRAFT_LOCAL (no GitHub download)"
+		# replaces the Containerfile's "artcraft" stage with this folder
+		ART_BUILD=(--build-context "artcraft=$ARTCRAFT_LOCAL")
+	else
+		say "ArtCraft: no local binaries yet, downloading from GitHub"
+	fi
+}
+
 case "$RUNTIME" in
 # ---------------------------------------------------------------- podman
 podman)
-	podman build -t localhost/agent-hub:latest -f Containerfile .
+	artcraft_source podman localhost/agent-hub:latest
+	podman build "${ART_BUILD[@]}" -t localhost/agent-hub:latest -f Containerfile .
 	podman rm -f "$NAME" >/dev/null 2>&1 || true
 	# keep-id: files the container writes in the bind mounts belong to you on the host
 	podman run -d --name "$NAME" --userns=keep-id:uid=1000,gid=1000 \
@@ -77,8 +112,8 @@ podman)
 # ---------------------------------------------------------------- docker / nerdctl
 docker | nerdctl)
 	RT=$RUNTIME
-	# ArtCraft downloads persist in the build cache (RUN --mount=type=cache in the Containerfile)
-	"$RT" build -t agent-hub:latest -f Containerfile .
+	artcraft_source "$RT" agent-hub:latest
+	"$RT" build "${ART_BUILD[@]}" -t agent-hub:latest -f Containerfile .
 	"$RT" rm -f "$NAME" >/dev/null 2>&1 || true
 	USER_ARGS=()
 	if "$RT" info 2>/dev/null | grep -qi rootless; then
@@ -134,6 +169,10 @@ TXT
 	# ArtCraft apps (optional, x86_64 only): downloaded and unpacked by Node, no extra tools needed
 	if [ "${ARTCRAFT:-1}" = 0 ]; then
 		warn "ARTCRAFT=0: skipping the ArtCraft apps."
+	elif [ "${ARTCRAFT_DOWNLOAD:-0}" != 1 ] && [ -x "$ARTCRAFT_LOCAL/opt/artcraft/bin/wordcraft-cli" ]; then
+		ART="$ARTCRAFT_LOCAL/opt/artcraft"
+		export ARTCRAFT_DIR="$ART" PATH="$ART/bin:$PATH"
+		say "ArtCraft: using local binaries from $ART"
 	elif [ ! -d "$ART/bin" ]; then
 		if [ "$(uname -m)" = x86_64 ]; then
 			say "Installing ArtCraft apps into $ART"
