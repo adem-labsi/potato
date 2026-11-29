@@ -68,31 +68,48 @@ summary() {
 #   If it's empty, it's filled from an Agent Hub image built earlier. ARTCRAFT_DOWNLOAD=1 forces a
 #   fresh download from GitHub (e.g. after changing artcraft/releases.txt).
 ARTCRAFT_LOCAL=${ARTCRAFT_LOCAL:-$HOME/.cache/potato/artcraft-root}
+AGENTCLI_LOCAL=${AGENTCLI_LOCAL:-$HOME/.cache/potato/agentcli-root}
 ART_BUILD=()
+# Copy a folder out of an existing image into DEST/<path> (once); true when DEST/<path>/<probe> exists.
+seed_from_image() { # runtime image path probe dest label
+	local rt=$1 img=$2 path=$3 probe=$4 dest=$5 label=$6
+	[ -e "$dest$path/$probe" ] && return 0
+	"$rt" image inspect "$img" >/dev/null 2>&1 || return 1
+	say "$label: copying $path out of the existing image into $dest"
+	local cid tmp="$dest.tmp"
+	rm -rf "$tmp" && mkdir -p "$tmp$(dirname "$path")"
+	cid=$("$rt" create "$img" true) || return 1
+	if "$rt" cp "$cid:$path" "$tmp$(dirname "$path")/" && [ -e "$tmp$path/$probe" ]; then
+		rm -rf "$dest" && mv "$tmp" "$dest"
+	else
+		warn "couldn't copy $path out of $img"
+		rm -rf "$tmp"
+	fi
+	"$rt" rm "$cid" >/dev/null 2>&1 || true
+	[ -e "$dest$path/$probe" ]
+}
+
+# Decide where the slow-to-download parts come from; fills ART_BUILD with --build-context flags.
 artcraft_source() { # $1 = runtime, $2 = existing image name
 	local rt=$1 img=$2
 	if [ "${ARTCRAFT_DOWNLOAD:-0}" = 1 ]; then
 		say "ArtCraft: downloading releases from GitHub (ARTCRAFT_DOWNLOAD=1)"
-		return
-	fi
-	if [ ! -x "$ARTCRAFT_LOCAL/opt/artcraft/bin/wordcraft-cli" ] && "$rt" image inspect "$img" >/dev/null 2>&1; then
-		say "ArtCraft: copying the binaries out of the existing image into $ARTCRAFT_LOCAL"
-		local cid tmp="$ARTCRAFT_LOCAL.tmp"
-		rm -rf "$tmp" && mkdir -p "$tmp/opt"
-		cid=$("$rt" create "$img" true)
-		if "$rt" cp "$cid:/opt/artcraft" "$tmp/opt/" && [ -x "$tmp/opt/artcraft/bin/wordcraft-cli" ]; then
-			rm -rf "$ARTCRAFT_LOCAL" && mv "$tmp" "$ARTCRAFT_LOCAL"
-		else
-			warn "couldn't copy ArtCraft out of $img"; rm -rf "$tmp"
-		fi
-		"$rt" rm "$cid" >/dev/null 2>&1 || true
-	fi
-	if [ -x "$ARTCRAFT_LOCAL/opt/artcraft/bin/wordcraft-cli" ]; then
+	elif seed_from_image "$rt" "$img" /opt/artcraft bin/wordcraft-cli "$ARTCRAFT_LOCAL" ArtCraft; then
 		say "ArtCraft: using local binaries from $ARTCRAFT_LOCAL (no GitHub download)"
 		# replaces the Containerfile's "artcraft" stage with this folder
-		ART_BUILD=(--build-context "artcraft=$ARTCRAFT_LOCAL")
+		ART_BUILD+=(--build-context "artcraft=$ARTCRAFT_LOCAL")
 	else
 		say "ArtCraft: no local binaries yet, downloading from GitHub"
+	fi
+
+	if [ "${AGENTCLI_DOWNLOAD:-0}" = 1 ]; then
+		say "Agent CLIs: installing from npm (AGENTCLI_DOWNLOAD=1)"
+	elif seed_from_image "$rt" "$img" /usr/local/pnpm bin/claude "$AGENTCLI_LOCAL" "Agent CLIs"; then
+		say "Agent CLIs: using local copies from $AGENTCLI_LOCAL (no npm download)"
+		# replaces the "agentcli" stage
+		ART_BUILD+=(--build-context "agentcli=$AGENTCLI_LOCAL")
+	else
+		say "Agent CLIs: no local copies yet, installing from npm"
 	fi
 }
 

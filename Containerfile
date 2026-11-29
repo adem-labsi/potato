@@ -20,6 +20,19 @@ COPY artcraft/releases.txt artcraft/fetch.mjs /tmp/artcraft/
 RUN --mount=type=cache,target=/cache,id=potato-artcraft \
     node /tmp/artcraft/fetch.mjs /tmp/artcraft/releases.txt /opt/artcraft
 
+# ---------- agent CLIs (Claude Code, OpenCode) ----------
+# Own stage so run.sh can replace it with CLIs taken from an earlier image (--build-context agentcli=…)
+# instead of re-downloading ~300 MB from npm on every build.
+FROM docker.io/library/node:22-bookworm-slim AS agentcli
+RUN corepack enable && corepack prepare pnpm@latest --activate
+# retry a stalled download after seconds, not pnpm's default 1-minute wait
+ENV PNPM_HOME=/usr/local/pnpm PATH=/usr/local/pnpm/bin:/usr/local/pnpm:$PATH \
+    npm_config_fetch_retries=6 npm_config_fetch_retry_mintimeout=2000 npm_config_fetch_retry_maxtimeout=10000 \
+    npm_config_fetch_timeout=60000
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store,id=potato-pnpm-global \
+    pnpm add -g --allow-build=@anthropic-ai/claude-code --allow-build=opencode-ai @anthropic-ai/claude-code opencode-ai \
+ && claude --version && opencode --version
+
 # ---------- runtime ----------
 FROM docker.io/library/node:22-bookworm-slim
 # Debian mirrors to try, in order (HTTPS first: some networks block port 80 or the default CDN)
@@ -29,10 +42,10 @@ RUN chmod 755 /usr/local/bin/apt-install \
  && APT_MIRRORS="$APT_MIRRORS" apt-install git ca-certificates ripgrep curl \
     fontconfig fonts-dejavu-core fonts-liberation2 fonts-noto-core \
  && corepack enable && corepack prepare pnpm@latest --activate
-# Agent CLIs (global, via pnpm)
+# Agent CLIs (global pnpm install from the agentcli stage)
 ENV PNPM_HOME=/usr/local/pnpm PATH=/usr/local/pnpm/bin:/usr/local/pnpm:$PATH
-RUN pnpm add -g --allow-build=@anthropic-ai/claude-code --allow-build=opencode-ai @anthropic-ai/claude-code opencode-ai \
- && claude --version && opencode --version
+COPY --from=agentcli /usr/local/pnpm /usr/local/pnpm
+RUN claude --version && opencode --version
 
 COPY --from=artcraft /opt/artcraft /opt/artcraft
 ENV ARTCRAFT_DIR=/opt/artcraft PATH=/opt/artcraft/bin:$PATH
