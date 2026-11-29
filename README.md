@@ -1,0 +1,88 @@
+# Agent Hub
+
+A self-hosted web app (SvelteKit SSR, adapter-node) that drives coding-agent CLIs (Claude Code and
+OpenCode) from one chat box, bundled with the ArtCraft apps for documents, video and design. It runs in
+podman.
+
+## Features
+
+- **Agents:** Claude Code and OpenCode · DeepSeek (free). An admin connects them (**Log in with Claude**,
+  **Test connection**) before they can be enabled.
+- **Order and failover:** the agent order sets priority (Master, 2nd, …). A message goes to the first agent
+  that is enabled, connected and not rate-limited. If that agent hits a limit, the message moves to the next one.
+- **Live progress:** each reply shows its steps (tool calls, renders, messages between agents) with timings.
+  There's a **Stop** button, and the status bar shows what every agent is doing.
+- **Accounts:** an admin manages users. Each user has their own chats and a private folder.
+  Only admins change agent setup, apps and online services.
+- **Files:**
+  - `/users/<name>`: private to that user. Agents save their work here, and chat attachments go to `uploads/`.
+  - `/shared`: visible to every user.
+  - `/scratchpad/<name>/<agent>`: each agent's temporary files (its `TMPDIR`).
+  - Files the agents create appear in the chat with view, download and open-in-app links.
+- **Agent ↔ agent:** agents run `agent-hub send <id> "msg"` / `agent-hub list` to work together. A
+  per-run token limits this to the user they work for.
+- **ArtCraft apps** (prebuilt GitHub releases, listed in `artcraft/releases.txt` and checksum-verified at build
+  time):
+  - Agents use each app's headless MCP server, limited to the user's folder (plus `/shared` for apps
+    that allow two roots).
+  - People open the WebAssembly builds under **Apps**. Word, Grid, Deck, Pdf, Film and Fig open from
+    and save to the hub's folders.
+- **Online services:** OpenArt and Magnific remote MCP servers. An admin connects them with OAuth; the hub
+  registers itself as the client and refreshes tokens.
+
+| Page | URL |
+|---|---|
+| Chats | `/` |
+| Files | `/files` |
+| Apps & services | `/apps`, `/apps/<id>?root=me&file=<path>` |
+| Users (admin) | `/admin/users` |
+| Account | `/account` |
+
+## Run locally (podman)
+
+    ./run.sh          # build the image and start container "agent-hub" on http://localhost:3000
+
+Sign in as **admin / admin** the first time (or set `ADMIN_PASSWORD` before the first start), then
+change the password under your name → Account.
+
+`run.sh` reads optional local settings from `.hub.env`, which is never committed:
+
+    BIND=0.0.0.0                     # listen on the LAN instead of 127.0.0.1 only
+    PORT=3000
+    ORIGIN=http://192.0.2.10:3000    # the URL people use (OAuth callbacks, cookies)
+    ADMIN_PASSWORD=change-me         # first account, used only while no accounts exist
+
+| Host (default) | Container | Purpose |
+|---|---|---|
+| `./users` | `/users` | private folders |
+| `./shared` | `/shared` | shared space |
+| `./scratchpad` | `/scratchpad` | agents' temp files |
+| `./workspace` | `/workspace` | fallback working directory |
+
+State, accounts, chats, OAuth tokens and CLI logins live in podman volumes (`agent-hub-*`).
+
+## Deploy on Ubuntu
+
+See [DEPLOY.md](DEPLOY.md): `./deploy/install-ubuntu.sh` sets up rootless podman, a systemd (Quadlet)
+service and optional Caddy HTTPS.
+
+## Development
+
+    pnpm install
+    pnpm dev        # agents/ArtCraft need the container; the UI runs without them
+    pnpm check
+
+The UI follows `design-system/agent-hub/MASTER.md` (generated with the UI/UX Pro Max skill), restyled to
+match the ArtCraft apps. Tokens live in `src/app.css`. The Claude Code skills used while designing aren't
+included in this repository; install them into `.claude/skills/` if you want them:
+
+- UI/UX Pro Max: <https://github.com/nextlevelbuilder/ui-ux-pro-max-skill> (`.claude/skills/ui-ux-pro-max`)
+- Hallmark, Design Critique, Design Engineering: <https://github.com/nexu-io/open-design>
+
+## Security notes
+
+- Agents run without permission prompts inside the container, which is their sandbox. The hub enforces
+  private chats and folders, but all agents share one system user, so treat users as trusted, or run one
+  hub per team.
+- Passwords are hashed with scrypt. Sessions are signed, HTTP-only cookies that end when a password changes.
+- Keep the hub behind HTTPS (Caddy) or a VPN or SSH tunnel; don't expose port 3000 directly to the internet.

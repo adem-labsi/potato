@@ -1,0 +1,12 @@
+node_modules
+.svelte-kit
+build
+.data
+.git
+workspace
+shared
+scratchpad
+.claude
+design-system
+.hub.env
+users
