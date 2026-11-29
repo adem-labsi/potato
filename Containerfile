@@ -8,17 +8,21 @@ COPY . .
 RUN pnpm build && pnpm prune --prod
 
 # ---------- ArtCraft apps (prebuilt GitHub release binaries, checksum-verified) ----------
-FROM docker.io/library/debian:bookworm-slim AS artcraft
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip brotli \
- && rm -rf /var/lib/apt/lists/*
-COPY artcraft/releases.txt artcraft/fetch.sh /tmp/artcraft/
-RUN bash /tmp/artcraft/fetch.sh /tmp/artcraft/releases.txt /opt/artcraft
+# Node.js only (HTTPS downloads, tar/zip/brotli in-process): no Debian mirror needed.
+FROM docker.io/library/node:22-bookworm-slim AS artcraft
+COPY artcraft/releases.txt artcraft/fetch.mjs /tmp/artcraft/
+# the download cache survives failed or repeated builds (BuildKit and buildah both support this)
+RUN --mount=type=cache,target=/cache,id=potato-artcraft \
+    node /tmp/artcraft/fetch.mjs /tmp/artcraft/releases.txt /opt/artcraft
 
 # ---------- runtime ----------
 FROM docker.io/library/node:22-bookworm-slim
-RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends git ca-certificates ripgrep curl \
+# Debian mirrors to try, in order (HTTPS first: some networks block port 80 or the default CDN)
+ARG APT_MIRRORS="https://cdn-aws.deb.debian.org https://debian.mirror.garr.it https://deb.debian.org http://deb.debian.org"
+COPY scripts/apt-install.sh /usr/local/bin/apt-install
+RUN chmod 755 /usr/local/bin/apt-install \
+ && APT_MIRRORS="$APT_MIRRORS" apt-install git ca-certificates ripgrep curl \
     fontconfig fonts-dejavu-core fonts-liberation2 fonts-noto-core \
- && rm -rf /var/lib/apt/lists/* \
  && corepack enable && corepack prepare pnpm@latest --activate
 # Agent CLIs (global, via pnpm)
 ENV PNPM_HOME=/usr/local/pnpm PATH=/usr/local/pnpm/bin:/usr/local/pnpm:$PATH
