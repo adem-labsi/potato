@@ -40,6 +40,10 @@ Without a domain (the hub only listens on the server's localhost; reach it throu
 # then from your machine:  ssh -L 3000:localhost:3000 user@server  →  http://localhost:3000
 ```
 
+The installer uses **podman** when it's installed, otherwise a working **docker** that's already there, otherwise
+it installs podman. Force one with `RUNTIME=podman|docker`. With docker the container restarts at boot through
+docker's own restart policy, so keep the docker service enabled (`sudo systemctl enable docker`).
+
 The script:
 
 1. installs podman (and Caddy when `DOMAIN` is set) and enables lingering so the hub runs without you being logged in;
