@@ -1,0 +1,13 @@
+# app        version   web   (GitHub releases of github.com/storytold/<app>)
+wordcraft    0.19.1    yes
+gridcraft    0.20.0    yes
+deckcraft    0.20.0    yes
+pdfcraft     0.22.0    yes
+filmcraft    0.21.0    yes
+effectcraft  0.26.0    yes
+soundcraft   0.21.0    yes
+designcraft  0.22.0    yes
+figcraft     0.18.1    yes
+photocraft   0.23.1    yes
+vectorcraft  0.24.1    yes
+anicraft     0.3.0     no
