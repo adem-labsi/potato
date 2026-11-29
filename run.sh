@@ -13,7 +13,7 @@ if [ -f .hub.env ]; then
 fi
 
 NAME=${NAME:-agent-hub}
-PORT=${PORT:-3000}
+PORT=${PORT:-4628}
 BIND=${BIND:-127.0.0.1}
 ORIGIN=${ORIGIN:-http://localhost:${PORT}}
 WORKSPACE=${WORKSPACE:-$PWD/workspace}

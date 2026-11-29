@@ -40,7 +40,7 @@ podman.
 
 ## Run locally
 
-    ./run.sh          # build and start Agent Hub on http://localhost:3000
+    ./run.sh          # build and start Agent Hub on http://localhost:4628
 
 `run.sh` uses the first runtime it finds that works: **podman**, then **docker**, then **nerdctl**. Without
 any of them it offers to run **natively** with Node.js 22+ and pnpm. In that case the agents run directly on
@@ -60,8 +60,8 @@ change the password under your name → Account.
 override the file:
 
     BIND=0.0.0.0                     # listen on the LAN instead of 127.0.0.1 only
-    PORT=3000
-    ORIGIN=http://192.0.2.10:3000    # the URL people use (OAuth callbacks, cookies)
+    PORT=4628
+    ORIGIN=http://192.0.2.10:4628    # the URL people use (OAuth callbacks, cookies)
     ADMIN_PASSWORD=change-me         # first account, used only while no accounts exist
 
 | Host (default) | Container | Purpose |
@@ -97,4 +97,4 @@ included in this repository; install them into `.claude/skills/` if you want the
   private chats and folders, but all agents share one system user, so treat users as trusted, or run one
   hub per team.
 - Passwords are hashed with scrypt. Sessions are signed, HTTP-only cookies that end when a password changes.
-- Keep the hub behind HTTPS (Caddy) or a VPN or SSH tunnel; don't expose port 3000 directly to the internet.
+- Keep the hub behind HTTPS (Caddy) or a VPN or SSH tunnel; don't expose port 4628 directly to the internet.

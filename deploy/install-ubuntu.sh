@@ -12,7 +12,7 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAME=agent-hub
 IMAGE=localhost/agent-hub:latest
-PORT=${PORT:-3000}
+PORT=${PORT:-4628}
 DATA_ROOT=${DATA_ROOT:-$HOME/agent-hub-data}
 CONF_DIR=$HOME/.config/agent-hub
 ENV_FILE=$CONF_DIR/agent-hub.env

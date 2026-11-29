@@ -37,7 +37,7 @@ Without a domain (the hub only listens on the server's localhost; reach it throu
 
 ```sh
 ./deploy/install-ubuntu.sh
-# then from your machine:  ssh -L 3000:localhost:3000 user@server  →  http://localhost:3000
+# then from your machine:  ssh -L 4628:localhost:4628 user@server  →  http://localhost:4628
 ```
 
 The installer uses **podman** when it's installed, otherwise a working **docker** that's already there, otherwise
@@ -75,7 +75,7 @@ Settings (`agent-hub.env`):
 | Variable | Default | Meaning |
 |---|---|---|
 | `ADMIN_PASSWORD` | (asked) | password of the first account `admin`, used only while no accounts exist; afterwards manage accounts in **Users** |
-| `ORIGIN` | `https://$DOMAIN` or `http://localhost:3000` | public URL (OAuth callbacks, secure cookies) |
+| `ORIGIN` | `https://$DOMAIN` or `http://localhost:4628` | public URL (OAuth callbacks, secure cookies) |
 | `AGENT_TIMEOUT_MIN` | 60 | max minutes per agent turn |
 | `LIMIT_COOLDOWN_MIN` | 60 | how long to park an agent after a rate limit without a reset time |
 | `SESSION_DAYS` | 30 | how long a sign-in lasts |
@@ -99,7 +99,7 @@ Back up with `podman volume export agent-hub-data > hub-data.tar` plus `~/agent-
 ## Security notes
 
 - The agents run **without permission prompts** inside the container (that's what lets them work unattended). The container is their sandbox: it sees only the three data folders and its own volumes.
-- The hub listens on `127.0.0.1` only; Caddy (HTTPS) or an SSH tunnel is the way in. Don't publish port 3000 directly.
+- The hub listens on `127.0.0.1` only; Caddy (HTTPS) or an SSH tunnel is the way in. Don't publish port 4628 directly.
 - Accounts: passwords are hashed with scrypt; sign-in uses a signed, HTTP-only cookie (`Secure` over HTTPS) that ends when the password changes. Only admins can change agent setup, apps and online services.
 - Private folders and chats are enforced by the hub (UI and API). All agents still run as one system user in one container, so an agent *could* be asked to read another user's folder; for hard isolation between untrusted users, run one hub per user or team.
 - Agents call back into the hub with a per-run token that only allows agent-to-agent messaging for the user they work for.
