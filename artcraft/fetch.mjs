@@ -20,7 +20,10 @@ import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 
 const [list = 'artcraft/releases.txt', OUT = '/opt/artcraft'] = process.argv.slice(2);
-const JOBS = Number(process.env.ARTCRAFT_JOBS || 3);
+const JOBS = Number(process.env.ARTCRAFT_JOBS || 6);
+/** files larger than this download as SEGMENTS parallel byte ranges */
+const SEGMENT_MIN = 16 * 1024 * 1024;
+const SEGMENTS = Number(process.env.ARTCRAFT_SEGMENTS || 4);
 
 async function cacheRoot() {
 	for (const dir of [process.env.ARTCRAFT_CACHE, '/cache'].filter(Boolean)) {
@@ -63,11 +66,59 @@ async function download(url, dest, tries = Number(process.env.ARTCRAFT_RETRIES |
 			const why = e?.cause?.code || e?.cause?.message || e?.message || String(e);
 			const now = existsSync(part) ? (await stat(part)).size : 0;
 			console.error(`    retry ${i}/${tries} ${url.split('/').pop()}: ${why} (have ${(now / 1048576).toFixed(1)} MB)`);
-			await new Promise((r) => setTimeout(r, Math.min(30_000, 1500 * 2 ** (i - 1))));
+			await new Promise((r) => setTimeout(r, Math.min(8_000, 1000 * i)));
 		}
 	}
 	const why = lastErr?.cause?.code || lastErr?.message || String(lastErr);
 	throw new Error(`download failed after ${tries} tries: ${url}: ${why}`);
+}
+
+/** Total size if the server supports byte ranges (GitHub release assets do), else null. */
+async function rangedSize(url) {
+	try {
+		const res = await fetch(url, { redirect: 'follow', headers: { range: 'bytes=0-0' }, signal: AbortSignal.timeout(30_000) });
+		await res.body?.cancel();
+		const m = res.status === 206 ? res.headers.get('content-range')?.match(/\/(\d+)$/) : null;
+		return m ? Number(m[1]) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Download one byte range [start, end] into `part`, resuming from what's already there. */
+async function downloadRange(url, part, start, end, tries) {
+	const want = end - start + 1;
+	for (let i = 1; ; i++) {
+		const have = existsSync(part) ? (await stat(part)).size : 0;
+		if (have >= want) return;
+		try {
+			const res = await fetch(url, { redirect: 'follow', headers: { range: `bytes=${start + have}-${end}` }, signal: AbortSignal.timeout(30 * 60_000) });
+			if (res.status !== 206 || !res.body) throw new Error(`HTTP ${res.status}`);
+			await pipeline(Readable.fromWeb(res.body), createWriteStream(part, { flags: 'a' }));
+		} catch (e) {
+			if (i >= tries) throw new Error(`${e?.cause?.code || e?.message || e} after ${tries} tries`);
+			await new Promise((r) => setTimeout(r, Math.min(8_000, 1000 * i)));
+		}
+	}
+}
+
+/** Big files: SEGMENTS parallel ranges, each resuming on its own, then joined. Falls back to one stream. */
+async function downloadFast(url, dest, tries = Number(process.env.ARTCRAFT_RETRIES || 10)) {
+	const size = await rangedSize(url);
+	if (!size || size < SEGMENT_MIN || SEGMENTS < 2) return download(url, dest, tries);
+	const step = Math.ceil(size / SEGMENTS);
+	const parts = Array.from({ length: SEGMENTS }, (_, k) => ({
+		file: `${dest}.seg${k}`,
+		start: k * step,
+		end: Math.min(size, (k + 1) * step) - 1
+	})).filter((p) => p.start <= p.end);
+	await Promise.all(parts.map((p) => downloadRange(url, p.file, p.start, p.end, tries)));
+	const out = createWriteStream(`${dest}.part`);
+	for (const p of parts) await pipeline(createReadStream(p.file), out, { end: false });
+	await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+	if ((await stat(`${dest}.part`)).size !== size) throw new Error(`size mismatch for ${url}`);
+	await rename(`${dest}.part`, dest);
+	await Promise.all(parts.map((p) => rm(p.file, { force: true })));
 }
 
 async function sha256(file) {
@@ -82,7 +133,7 @@ async function fetchVerified(base, dir, name, sums) {
 	if (!want) throw new Error(`no checksum for ${name} in SHA256SUMS.txt`);
 	const file = join(dir, name);
 	if (existsSync(file) && (await sha256(file)) === want) return file;
-	await download(`${base}/${name}`, file);
+	await downloadFast(`${base}/${name}`, file);
 	const got = await sha256(file);
 	if (got !== want) {
 		await rm(file, { force: true });
