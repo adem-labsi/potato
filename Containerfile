@@ -31,16 +31,19 @@ ENV ARTCRAFT_DIR=/opt/artcraft PATH=/opt/artcraft/bin:$PATH
 COPY scripts/agent-hub.mjs /usr/local/bin/agent-hub
 RUN chmod 755 /usr/local/bin/agent-hub
 
-# run as the non-root "node" user (claude refuses --dangerously-skip-permissions as root)
+# run as the non-root "node" user (claude refuses --dangerously-skip-permissions as root).
+# The folders are world-writable inside the image so docker, which can't remap uids like podman,
+# can run the container as the host user (docker run --user) and still use them.
 RUN mkdir -p /data /workspace /shared /users /scratchpad /home/node/.claude /home/node/.local/share/opencode /home/node/.config/opencode \
- && chown -R node:node /data /workspace /shared /users /scratchpad /home/node
+ && chown -R node:node /data /workspace /shared /users /scratchpad /home/node \
+ && chmod -R a+rwX /data /workspace /shared /users /scratchpad /home/node
 USER node
 WORKDIR /app
 COPY --from=build --chown=node:node /app/build ./build
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/package.json ./
 
-ENV NODE_ENV=production PORT=3000 HOST=0.0.0.0 DATA_DIR=/data WORKSPACE_DIR=/workspace SHARED_DIR=/shared USERS_DIR=/users SCRATCH_DIR=/scratchpad \
+ENV HOME=/home/node NODE_ENV=production PORT=3000 HOST=0.0.0.0 DATA_DIR=/data WORKSPACE_DIR=/workspace SHARED_DIR=/shared USERS_DIR=/users SCRATCH_DIR=/scratchpad \
     DISABLE_AUTOUPDATER=1 BODY_SIZE_LIMIT=4G
 EXPOSE 3000
 CMD ["node", "build"]
