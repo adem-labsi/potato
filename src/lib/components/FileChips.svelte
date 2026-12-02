@@ -23,10 +23,28 @@
 
 <script lang="ts">
 	import Icon from './Icon.svelte';
-	import { appsFor, type AppStatus } from '#lib/artcraft.ts';
+	import ImageViewer, { type ViewerImage } from './ImageViewer.svelte';
+	import { appsFor, isImage, type AppStatus } from '#lib/artcraft.ts';
 
 	let { files, apps = [], compact = false }: { files: FileRef[]; apps?: AppStatus[]; compact?: boolean } = $props();
 	let preview: FileRef | null = $state(null);
+	let viewing: number | null = $state(null);
+	let images = $derived(files.filter((f) => isImage(f.name)));
+	let viewerImages: ViewerImage[] = $derived(
+		images.map((f) => {
+			const app = openers(f)[0];
+			return {
+				src: rawUrl(f),
+				name: f.name,
+				size: f.size,
+				download: rawUrl(f, true),
+				openHref: app ? `/apps/${app.id}?root=${f.root}&file=${encodeURIComponent(f.path)}` : undefined,
+				openLabel: app ? `Open in ${app.name}` : undefined,
+				openIcon: app?.icon
+			};
+		})
+	);
+	const view = (f: FileRef) => (viewing = images.indexOf(f));
 
 	const openers = (f: FileRef) => {
 		const can = new Set(appsFor(f.name).map((a) => a.id));
@@ -42,7 +60,7 @@
 			{@const op = openers(f)}
 			<li class="chip">
 				{#if k === 'image'}
-					<button class="thumb" onclick={() => (preview = preview === f ? null : f)} aria-label="Preview {f.name}">
+					<button class="thumb" onclick={() => view(f)} aria-label="View {f.name}">
 						<img src={rawUrl(f)} alt="" loading="lazy" />
 					</button>
 				{:else}
@@ -55,6 +73,8 @@
 				<span class="acts">
 					{#if k === 'video' || k === 'audio'}
 						<button class="btn sm ghost" onclick={() => (preview = preview === f ? null : f)}>Play</button>
+					{:else if k === 'image'}
+						<button class="btn sm ghost" onclick={() => view(f)}>View</button>
 					{:else}
 						<a class="btn sm ghost" href={rawUrl(f)} target="_blank" rel="noopener">View</a>
 					{/if}
@@ -68,6 +88,7 @@
 			</li>
 		{/each}
 	</ul>
+	<ImageViewer images={viewerImages} bind:index={viewing} />
 	{#if preview}
 		{@const k = kindOf(preview.name)}
 		<div class="preview">
