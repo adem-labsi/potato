@@ -53,6 +53,10 @@ ENV ARTCRAFT_DIR=/opt/artcraft PATH=/opt/artcraft/bin:$PATH
 COPY scripts/agent-hub.mjs /usr/local/bin/agent-hub
 RUN chmod 755 /usr/local/bin/agent-hub
 
+# Everything that must survive a container restart lives in volumes or bind mounts:
+#   /data (hub state, accounts, chats, tokens), /home/node/.claude (Claude login, sessions and, via
+#   CLAUDE_CONFIG_DIR, its settings file), /home/node/.local/share/opencode + .config/opencode,
+#   and the host folders /users /shared /scratchpad /workspace. The rest of the image is disposable.
 # run as the non-root "node" user (claude refuses --dangerously-skip-permissions as root).
 # The folders are world-writable inside the image so docker, which can't remap uids like podman,
 # can run the container as the host user (docker run --user) and still use them.
@@ -65,7 +69,7 @@ COPY --from=build --chown=node:node /app/build ./build
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/package.json ./
 
-ENV HOME=/home/node NODE_ENV=production PORT=3000 HOST=0.0.0.0 DATA_DIR=/data WORKSPACE_DIR=/workspace SHARED_DIR=/shared USERS_DIR=/users SCRATCH_DIR=/scratchpad \
+ENV HOME=/home/node CLAUDE_CONFIG_DIR=/home/node/.claude NODE_ENV=production PORT=3000 HOST=0.0.0.0 DATA_DIR=/data WORKSPACE_DIR=/workspace SHARED_DIR=/shared USERS_DIR=/users SCRATCH_DIR=/scratchpad \
     DISABLE_AUTOUPDATER=1 BODY_SIZE_LIMIT=4G
 EXPOSE 3000
 CMD ["node", "build"]
