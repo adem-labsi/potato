@@ -7,6 +7,8 @@
 	import favicon from '#lib/assets/favicon.svg';
 	import Icon from '#lib/components/Icon.svelte';
 	import { HubClient, elapsed, setHub } from '#lib/hub.svelte.ts';
+	import { UploadQueue, setUploads } from '#lib/uploads.svelte.ts';
+	import UploadPanel from '#lib/components/UploadPanel.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -29,7 +31,20 @@
 	);
 	let working = $derived(hub.ordered.filter((a) => a.activity));
 
-	onMount(() => (signedIn ? hub.connect() : undefined));
+	// uploads keep running in the background while people move around the app
+	const uploads = setUploads(new UploadQueue());
+	onMount(() => {
+		const stop = signedIn ? hub.connect() : undefined;
+		// don't let a page reload silently drop uploads in progress
+		const guard = (e: BeforeUnloadEvent) => {
+			if (uploads.pending.length) e.preventDefault();
+		};
+		addEventListener('beforeunload', guard);
+		return () => {
+			stop?.();
+			removeEventListener('beforeunload', guard);
+		};
+	});
 
 	function onKey(e: KeyboardEvent) {
 		if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -108,6 +123,8 @@
 	</footer>
 </div>
 {/if}
+
+{#if signedIn}<UploadPanel />{/if}
 
 {#if hub.notice}
 	<div class="toast" role="alert" transition:fly={{ y: 8, duration: 160 }}>
@@ -265,7 +282,7 @@
 	.toast {
 		position: fixed;
 		right: var(--space-4);
-		bottom: 36px;
+		top: 48px;
 		z-index: 50;
 		max-width: min(480px, calc(100vw - 32px));
 		display: flex;

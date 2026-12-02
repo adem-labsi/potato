@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import ImageViewer, { type ViewerImage } from './ImageViewer.svelte';
+	import { fromDataTransfer, fromFileList, useUploads } from '#lib/uploads.svelte.ts';
 	import { appsFor, isImage, type AppStatus } from '#lib/artcraft.ts';
 
 	interface Entry {
@@ -27,7 +28,9 @@
 	let base = $state('');
 	let err = $state('');
 	let loading = $state(false);
-	let uploading = $state('');
+	const uploads = useUploads();
+	let menuOpen = $state(false);
+	let menuWrap: HTMLDivElement | undefined = $state();
 	let dragging = $state(false);
 	let picker: HTMLInputElement | undefined = $state();
 	let folderPicker: HTMLInputElement | undefined = $state();
@@ -98,55 +101,27 @@
 		viewing = imageEntries.indexOf(e);
 	}
 
-	/** Upload files, each at its path relative to the current folder (keeps a dropped/picked folder's tree). */
-	async function upload(items: { file: File; rel: string }[]) {
-		const total = items.length;
-		let done = 0;
-		let failed = 0;
-		for (const { file, rel } of items) {
-			uploading = total > 1 ? `${done + 1}/${total} ${rel}` : rel;
-			const res = await fetch(`/api/files/raw?root=${root}&path=${encodeURIComponent(join(rel))}`, { method: 'PUT', body: file }).catch(() => null);
-			if (!res?.ok) failed++;
-			done++;
-		}
-		uploading = '';
-		err = failed ? `${failed} of ${total} uploads failed` : '';
-		load();
+	/** Queue files for upload into the current folder; the upload runs in the background. */
+	function upload(items: { file: File; rel: string }[]) {
+		if (!items.length || !writable(root)) return;
+		uploads.add(items, root as 'me' | 'shared', path);
+		menuOpen = false;
 	}
-	const fromList = (list: FileList) =>
-		Array.from(list).map((file) => ({ file, rel: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name }));
-
-	/** Walk dropped folders (FileSystemEntry API) into a flat list with relative paths. */
-	async function fromDrop(dt: DataTransfer) {
-		const out: { file: File; rel: string }[] = [];
-		const walk = async (entry: FileSystemEntry, prefix: string): Promise<void> => {
-			if (entry.isFile)
-				out.push({ file: await new Promise<File>((r, j) => (entry as FileSystemFileEntry).file(r, j)), rel: prefix + entry.name });
-			else if (entry.isDirectory) {
-				const reader = (entry as FileSystemDirectoryEntry).createReader();
-				// readEntries returns batches until it returns an empty one
-				for (;;) {
-					const batch = await new Promise<FileSystemEntry[]>((r, j) => reader.readEntries(r, j));
-					if (!batch.length) break;
-					for (const child of batch) await walk(child, `${prefix}${entry.name}/`);
-				}
-			}
-		};
-		const entries = Array.from(dt.items)
-			.map((i) => i.webkitGetAsEntry?.())
-			.filter((e): e is FileSystemEntry => !!e);
-		if (!entries.length) return fromList(dt.files);
-		for (const e of entries) await walk(e, '');
-		return out;
-	}
+	// refresh this folder as files land
+	$effect(() => {
+		uploads.onUploaded = () => load();
+		return () => (uploads.onUploaded = null);
+	});
 
 	async function onDrop(e: DragEvent) {
 		e.preventDefault();
 		dragging = false;
-		if (writable(root) && e.dataTransfer) {
-			const items = await fromDrop(e.dataTransfer);
-			if (items.length) upload(items);
-		}
+		if (writable(root) && e.dataTransfer) upload(await fromDataTransfer(e.dataTransfer));
+	}
+
+	function closeMenu(e: Event) {
+		if (!menuOpen) return;
+		if (e instanceof KeyboardEvent ? e.key === 'Escape' : !menuWrap?.contains(e.target as Node)) menuOpen = false;
 	}
 
 	function size(n: number) {
@@ -190,14 +165,20 @@
 			{/each}
 		</nav>
 		{#if writable(root)}
-			<input bind:this={picker} type="file" multiple hidden onchange={(e) => { if (e.currentTarget.files) upload(fromList(e.currentTarget.files)); e.currentTarget.value = ''; }} />
-			<input bind:this={folderPicker} type="file" webkitdirectory multiple hidden onchange={(e) => { if (e.currentTarget.files) upload(fromList(e.currentTarget.files)); e.currentTarget.value = ''; }} />
-			<button class="btn sm" disabled={!!uploading} onclick={() => folderPicker?.click()} title="Upload a whole folder (keeps its sub-folders)">
-				<Icon name="folder" size={14} />Upload folder
-			</button>
-			<button class="btn sm" disabled={!!uploading} onclick={() => picker?.click()}>
-				<Icon name="upload" size={14} />{uploading ? `Uploading ${uploading}…` : 'Upload'}
-			</button>
+			<input bind:this={picker} type="file" multiple hidden onchange={(e) => { if (e.currentTarget.files) upload(fromFileList(e.currentTarget.files)); e.currentTarget.value = ''; }} />
+			<input bind:this={folderPicker} type="file" webkitdirectory multiple hidden onchange={(e) => { if (e.currentTarget.files) upload(fromFileList(e.currentTarget.files)); e.currentTarget.value = ''; }} />
+			<div class="upmenu" bind:this={menuWrap}>
+				<button class="btn sm" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
+					<Icon name="upload" size={14} />Upload<Icon name="down" size={12} />
+				</button>
+				{#if menuOpen}
+					<div class="menu" role="menu">
+						<button role="menuitem" onclick={() => picker?.click()}><Icon name="file" size={14} />Files…</button>
+						<button role="menuitem" onclick={() => folderPicker?.click()}><Icon name="folder" size={14} />Folder…</button>
+						<p>or drop files and folders here</p>
+					</div>
+				{/if}
+			</div>
 		{/if}
 		<button class="btn ghost icon-only sm" aria-label="Refresh" onclick={load} disabled={loading}><Icon name="refresh" size={14} /></button>
 	</div>
@@ -268,6 +249,7 @@
 </div>
 
 <ImageViewer images={viewerImages} bind:index={viewing} />
+<svelte:window onpointerdown={closeMenu} onkeydown={closeMenu} />
 
 <style>
 	.fb {
@@ -290,6 +272,53 @@
 		padding: var(--space-2) var(--space-3);
 		border-bottom: 1px solid var(--line);
 		flex-wrap: wrap;
+	}
+	.upmenu {
+		position: relative;
+	}
+	.menu {
+		position: absolute;
+		right: 0;
+		top: calc(100% + 4px);
+		z-index: 20;
+		min-width: 190px;
+		padding: 4px;
+		background: var(--raised);
+		border: 1px solid #555;
+		border-radius: var(--radius);
+		box-shadow: 0 10px 28px #000b;
+		animation: pop var(--dur-fast) var(--ease-out);
+		transform-origin: top right;
+	}
+	@keyframes pop {
+		from {
+			opacity: 0;
+			transform: scale(0.97);
+		}
+	}
+	.menu button {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		padding: 7px 10px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--fg);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.menu button:hover,
+	.menu button:focus-visible {
+		background: var(--select);
+		outline: none;
+	}
+	.menu p {
+		margin: 4px 10px 2px;
+		font-size: 11px;
+		color: var(--fg-muted);
 	}
 	.fresh {
 		display: inline-flex;
