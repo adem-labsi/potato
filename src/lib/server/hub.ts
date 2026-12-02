@@ -31,7 +31,11 @@ type Chats = Record<string, Conversation>; // by agent id
 interface Persisted {
 	agents: Record<string, AgentConfig>;
 	order: string[];
+	/** every request is led by the first agent, which splits it among all available agents */
+	teamMode: boolean;
 }
+/** How an agent takes part in a turn. */
+type Role = 'lead' | 'member';
 interface Secrets {
 	CLAUDE_CODE_OAUTH_TOKEN?: string;
 	ANTHROPIC_API_KEY?: string;
@@ -62,7 +66,8 @@ function defaults(): Persisted {
 				connectors: []
 			}
 		},
-		order: ['claude', 'deepseek']
+		order: ['claude', 'deepseek'],
+		teamMode: true
 	};
 }
 
@@ -113,7 +118,7 @@ class Hub {
 		}
 		const order = (saved.order ?? []).filter((id) => agents[id]);
 		for (const id of Object.keys(agents)) if (!order.includes(id)) order.push(id);
-		this.data = { agents, order };
+		this.data = { agents, order, teamMode: saved.teamMode ?? true };
 		if (Object.keys(legacy).length && !existsSync(join(CHATS_DIR, 'admin.json'))) {
 			this.chats.set('admin', legacy);
 			this.dirtyUsers.add('admin');
@@ -219,6 +224,7 @@ class Hub {
 			activeId: this.activeId(),
 			hasClaudeToken: !!(this.secrets.CLAUDE_CODE_OAUTH_TOKEN || this.secrets.ANTHROPIC_API_KEY),
 			connectors: connectorStatus(),
+			teamMode: this.data.teamMode,
 			me: { username: user, role: u?.role ?? 'user' }
 		};
 	}
@@ -289,6 +295,11 @@ class Hub {
 			a.enabled = false;
 			a.connectInfo = 'Model changed, test the connection again';
 		}
+		this.changed();
+	}
+
+	setTeamMode(on: boolean) {
+		this.data.teamMode = on;
 		this.changed();
 	}
 
@@ -416,7 +427,7 @@ class Hub {
 	}
 
 	/** Runs one agent turn for a user, tracking tool calls as steps and live activity. */
-	private async execute(user: string, a: AgentConfig, prompt: string, reply: ChatMessage): Promise<RunResult> {
+	private async execute(user: string, a: AgentConfig, prompt: string, reply: ChatMessage, role: Role = 'lead'): Promise<RunResult> {
 		const k = key(user, a.id);
 		const t0 = Date.now();
 		const steps: Step[] = (reply.steps = []);
@@ -474,7 +485,7 @@ class Hub {
 			const ctl = new AbortController();
 			this.controllers.set(k, ctl);
 			try {
-				r = await runner({ ...a, sessionId: conv.sessionId } as AgentState, prompt, env, onText, this.preamble(user, a), onTool, ctl.signal);
+				r = await runner({ ...a, sessionId: conv.sessionId } as AgentState, prompt, env, onText, this.preamble(user, a, role), onTool, ctl.signal);
 			} finally {
 				this.controllers.delete(k);
 			}
@@ -518,21 +529,11 @@ class Hub {
 	}
 
 	/** What an agent is told about the hub, the user and the folders it may use. */
-	preamble(user: string, a: AgentConfig) {
+	preamble(user: string, a: AgentConfig, role: Role = 'lead') {
 		const home = userDir(user);
-		const others = this.data.order
-			.filter((id) => id !== a.id)
-			.map((id) => {
-				const o = this.data.agents[id];
-				return `- ${o.id}: ${o.name}${this.isAvailable(o) ? '' : ' (currently unavailable)'}`;
-			});
 		return [
 			`You are "${a.name}" (id: ${a.id}) inside Agent Hub, working for the user "${user}".`,
-			`To talk to another agent, run this shell command and read its stdout (it waits for the reply):`,
-			`  agent-hub send <agent-id> "<message>"`,
-			`Run \`agent-hub list\` to see agents and their status. Other agents:`,
-			...(others.length ? others : ['- (none)']),
-			`Only message another agent when the user asks you to or it clearly helps the task.`,
+			...this.teamPreamble(user, a, role, home),
 			``,
 			`Files:`,
 			`- ${home} — ${user}'s private folder and your working directory. Save everything you make for ${user} here by default (organise it in sub-folders). Files attached to messages are under ${home}/uploads.`,
@@ -543,6 +544,50 @@ class Hub {
 			...this.appsPreamble(a, home),
 			...this.connectorsPreamble(a, home)
 		].join('\n');
+	}
+
+	/** Agents (other than `self`) that can take work for this user right now. */
+	teammates(user: string, self: string) {
+		return this.data.order
+			.filter((id) => id !== self)
+			.map((id) => this.data.agents[id])
+			.filter((o) => o && this.isAvailable(o) && !this.isBusy(user, o.id));
+	}
+
+	/** How this agent works with the others: team lead, team member, or on request only. */
+	teamPreamble(user: string, a: AgentConfig, role: Role, home: string) {
+		const describe = (o: AgentConfig) => {
+			const apps = installedApps(o.apps).map((x) => x.id);
+			const svc = connectorStatus().filter((c) => c.connected && o.connectors.includes(c.id)).map((c) => c.id);
+			return `- ${o.id}: ${o.name}${apps.length ? ` · apps: ${apps.join(', ')}` : ''}${svc.length ? ` · services: ${svc.join(', ')}` : ''}`;
+		};
+		if (role === 'member')
+			return [
+				`You are a member of a team: the lead agent gave you one part of the user's request.`,
+				`Do your part completely and well, save what you make under ${home}, and reply with a short summary, the full paths of your files and anything the lead must know. Don't hand work back or to others.`
+			];
+		const team = this.data.teamMode ? this.teammates(user, a.id) : [];
+		if (!team.length) {
+			const others = this.data.order.filter((id) => id !== a.id).map((id) => this.data.agents[id]);
+			return [
+				`To ask another agent something, run \`agent-hub send <agent-id> "<message>"\` (waits for the reply). Other agents:`,
+				...(others.length ? others.map((o) => `${describe(o)}${this.isAvailable(o) ? '' : ' (currently unavailable)'}`) : ['- (none)']),
+				`Only message another agent when the user asks you to or it clearly helps the task.`
+			];
+		}
+		return [
+			``,
+			`TEAM MODE — a standing rule from ${user}: every request is done by the whole team, without them asking.`,
+			`You lead this request. Your teammates, free right now:`,
+			...team.map(describe),
+			`How to work:`,
+			`1. Make a short plan that splits the request into parts that can run in parallel. Give EVERY teammate at least one meaningful, self-contained part (a sub-task, a section, research, a draft, data, or an independent check of the result), matching what each is good at. Keep the hardest or most central part yourself.`,
+			`2. Hand each part off without waiting:  agent-hub send --no-wait <agent-id> "<brief>"   (prints a job id)`,
+			`   A brief must stand alone: the goal, inputs with absolute paths, exactly what to produce, where to save it (under ${home}) and what to put in the reply.`,
+			`3. Do your own part while they work, then collect their results:  agent-hub wait <job-id> [<job-id> …]`,
+			`4. Check their work (open the files), fix or redo what's wrong, combine everything, and answer ${user} once, saying briefly who did what.`,
+			`Small requests still involve the team: give teammates a quick part such as a second opinion or a check, with a short brief. If a teammate fails or isn't available, do its part yourself.`
+		];
 	}
 
 	appsPreamble(a: AgentConfig, home: string) {
@@ -601,7 +646,7 @@ class Hub {
 			const reply = this.push(user, to, 'assistant', '', true);
 			this.userChanged(user);
 			const prompt = `[Message from agent "${src.name}" (id: ${src.id}) via Agent Hub. Just answer in your normal response: it is returned to ${src.name} automatically. Do NOT run \`agent-hub send\` to reply; ${src.name} is waiting on you and can't receive messages right now.]\n\n${text}`;
-			const r = await this.execute(user, dst, prompt, reply);
+			const r = await this.execute(user, dst, prompt, reply, 'member');
 			this.busy.delete(k);
 			if (r.limited) {
 				dst.limitedUntil = r.resetAt && r.resetAt > Date.now() ? r.resetAt : Date.now() + LIMIT_COOLDOWN_MS;

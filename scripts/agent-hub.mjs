@@ -1,9 +1,13 @@
 #!/usr/bin/env node
-// Lets an agent running inside Agent Hub talk to the other agents.
-//   agent-hub list
-//   agent-hub send <agent-id> "message"      (message can also come from stdin)
+// Lets an agent running inside Agent Hub work with the other agents.
+//   agent-hub list                                   agents and whether they're free
+//   agent-hub send <agent-id> "message"              ask and wait for the reply
+//   agent-hub send --no-wait <agent-id> "message"    hand off a part; prints a job id
+//   agent-hub wait <job-id> [<job-id> …]             collect the replies of handed-off parts
+// The message can also come from stdin.
 const URL_ = process.env.AGENT_HUB_URL || 'http://127.0.0.1:3000';
 const self = process.env.AGENT_HUB_SELF || '';
+const DEADLINE_MS = Number(process.env.AGENT_TIMEOUT_MIN || 60) * 60_000 + 60_000;
 
 async function call(body) {
 	const res = await fetch(`${URL_}/api/action`, {
@@ -23,30 +27,49 @@ async function readStdin() {
 	return s;
 }
 
-const [cmd, to, ...rest] = process.argv.slice(2);
+/** Wait for one job; resolves to { job, ok, text }. */
+async function waitJob(job) {
+	const until = Date.now() + DEADLINE_MS;
+	for (;;) {
+		const j = await call({ action: 'relayResult', job });
+		if (j.done) return { job, ok: !j.error, text: j.error || j.reply };
+		if (Date.now() > until) return { job, ok: false, text: 'Timed out waiting for a reply' };
+		await new Promise((r) => setTimeout(r, 1500));
+	}
+}
+
+const args = process.argv.slice(2);
+const cmd = args.shift();
 try {
 	if (cmd === 'list') {
 		const { agents } = await call({ action: 'agents' });
 		for (const a of agents)
 			console.log(`${a.id}\t${a.name}\t${a.available ? (a.busy ? 'busy' : 'available') : 'unavailable'}${a.id === self ? '\t(you)' : ''}`);
-	} else if (cmd === 'send' && to) {
+	} else if (cmd === 'send') {
 		if (!self) throw new Error('AGENT_HUB_SELF is not set; this command only works for agents run by Agent Hub.');
-		const text = (rest.join(' ') || (await readStdin())).trim();
+		const noWait = args[0] === '--no-wait' ? !!args.shift() : false;
+		const to = args.shift();
+		if (!to) throw new Error('usage: agent-hub send [--no-wait] <agent-id> "message"');
+		const text = (args.join(' ') || (await readStdin())).trim();
 		if (!text) throw new Error('Empty message');
 		const { job } = await call({ action: 'relay', from: self, to, text });
-		const deadline = Date.now() + Number(process.env.AGENT_TIMEOUT_MIN || 60) * 60_000 + 60_000;
-		for (;;) {
-			await new Promise((r) => setTimeout(r, 1500));
-			const j = await call({ action: 'relayResult', job });
-			if (j.done) {
-				if (j.error) throw new Error(j.error);
-				console.log(j.reply);
-				break;
-			}
-			if (Date.now() > deadline) throw new Error('Timed out waiting for a reply');
+		if (noWait) {
+			console.log(job);
+			console.error(`handed off to ${to}; collect the reply with: agent-hub wait ${job}`);
+		} else {
+			const r = await waitJob(job);
+			if (!r.ok) throw new Error(r.text);
+			console.log(r.text);
 		}
+	} else if (cmd === 'wait') {
+		if (!args.length) throw new Error('usage: agent-hub wait <job-id> [<job-id> …]');
+		const results = await Promise.all(args.map(waitJob));
+		for (const r of results) console.log(`===== ${r.job} ${r.ok ? '(done)' : '(FAILED)'} =====\n${r.text}\n`);
+		if (results.some((r) => !r.ok)) process.exitCode = 2;
 	} else {
-		console.log('usage:\n  agent-hub list\n  agent-hub send <agent-id> "message"');
+		console.log(
+			'usage:\n  agent-hub list\n  agent-hub send [--no-wait] <agent-id> "message"\n  agent-hub wait <job-id> [<job-id> …]'
+		);
 		process.exit(cmd ? 1 : 0);
 	}
 } catch (e) {

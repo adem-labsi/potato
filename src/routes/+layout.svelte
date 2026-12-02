@@ -13,7 +13,7 @@
 	// svelte-ignore state_referenced_locally
 	const signedIn = !!data.state;
 	// svelte-ignore state_referenced_locally
-	const hub = setHub(new HubClient(data.state ?? { agents: {}, order: [], activeId: null, hasClaudeToken: false, connectors: [], me: { username: '', role: 'user' } }));
+	const hub = setHub(new HubClient(data.state ?? { agents: {}, order: [], activeId: null, hasClaudeToken: false, connectors: [], teamMode: false, me: { username: '', role: 'user' } }));
 
 	let nav = $derived([
 		{ href: '/', label: 'Chats', key: '1' },

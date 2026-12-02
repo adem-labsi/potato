@@ -25,6 +25,10 @@
 	let cols = $derived(tiles.length <= 1 ? 1 : tiles.length <= 4 ? 2 : 3);
 	let appName = $derived(Object.fromEntries(data.apps.map((a) => [a.id, a.name])));
 	let isAdmin = $derived(hub.state.me.role === 'admin');
+	/** agents that will get parts of the next message in team mode */
+	let helpers = $derived(
+		ordered.filter((a) => a.id !== hub.state.activeId && a.enabled && a.connected && !(a.limitedUntil && a.limitedUntil > Date.now()))
+	);
 
 	// ---- attachments: uploaded to the user's private uploads/ folder, then sent with the message
 	let attached: FileRef[] = $state([]);
@@ -141,7 +145,25 @@
 	<aside class="agents panel" aria-label="Agents">
 		<div class="panel-strip"><h1 class="panel-tab on">Agents</h1></div>
 		<div class="agents-body">
-		<p class="hint">Messages go to the first agent in this order that is enabled, connected and under its limit.</p>
+		<div class="team" class:on={hub.state.teamMode}>
+			<label class="switch" title={isAdmin ? '' : 'Only an admin can change this'}>
+				<input
+					type="checkbox"
+					role="switch"
+					checked={hub.state.teamMode}
+					disabled={!isAdmin}
+					onchange={(e) => hub.act({ action: 'teamMode', on: e.currentTarget.checked })}
+				/>
+				<span class="track" aria-hidden="true"></span>
+				<span><b>Team mode</b></span>
+			</label>
+			<p>
+				{hub.state.teamMode
+					? 'Every message: the first agent leads, splits the work among all available agents and combines their results.'
+					: 'Off: messages go to the first available agent, which works alone unless you ask for help.'}
+			</p>
+		</div>
+		<p class="hint">Order sets who leads: the first agent that is enabled, connected and under its limit.</p>
 
 		<ol>
 			{#each ordered as a, i (a.id)}
@@ -263,7 +285,7 @@
 		>
 			<label for="composer" class="target">
 				{#if active}
-					To <b>{active.name}</b>{#if active.busy}<span class="busy"> · still answering</span>{/if}
+					To <b>{active.name}</b>{#if hub.state.teamMode && helpers.length}<span class="team-note"> · leads, with {helpers.map((h) => h.name).join(', ')}</span>{/if}{#if active.busy}<span class="busy"> · still answering</span>{/if}
 				{:else}
 					<span class="tone-limit">No available agent</span>
 				{/if}
@@ -324,6 +346,27 @@
 	.agents-body {
 		overflow-y: auto;
 		padding: var(--space-3);
+	}
+	.team {
+		display: grid;
+		gap: 6px;
+		margin: 0 0 var(--space-3);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius);
+		background: var(--card);
+	}
+	.team.on {
+		border-color: var(--select);
+		background: color-mix(in srgb, var(--select) 12%, var(--card));
+	}
+	.team p {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--fg-2);
+	}
+	.team-note {
+		color: var(--accent-soft);
 	}
 	.hint {
 		margin: 0 0 var(--space-3);

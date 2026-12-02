@@ -9,7 +9,7 @@ import type { RequestHandler } from './$types';
 /** Agent setup and accounts on external services are shared by everyone: admins only. */
 const ADMIN_ACTIONS = new Set([
 	'connect', 'claudeLogin', 'claudeLoginCode', 'apps', 'connectors', 'disconnect',
-	'enable', 'model', 'order', 'clearLimit', 'secrets'
+	'enable', 'model', 'order', 'clearLimit', 'secrets', 'teamMode'
 ]);
 
 export const POST: RequestHandler = async ({ request, locals }) => {
@@ -57,6 +57,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 				break;
 			case 'model':
 				hub.setModel(body.id, String(body.model ?? ''));
+				break;
+			case 'teamMode':
+				hub.setTeamMode(!!body.on);
 				break;
 			case 'order':
 				hub.setOrder(Array.isArray(body.order) ? body.order : []);

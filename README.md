@@ -10,6 +10,10 @@ podman.
   **Test connection**) before they can be enabled.
 - **Order and failover:** the agent order sets priority (Master, 2nd, …). A message goes to the first agent
   that is enabled, connected and not rate-limited. If that agent hits a limit, the message moves to the next one.
+- **Team mode** (on by default, admin switch in the Agents panel): every message is led by the first
+  agent in the order. It splits the work, hands a part to every other available agent in parallel
+  (`agent-hub send --no-wait` / `agent-hub wait`), checks and combines the results, and says who did what.
+  Nobody has to ask the agents to work together.
 - **Live progress:** each reply shows its steps (tool calls, renders, messages between agents) with timings.
   There's a **Stop** button, and the status bar shows what every agent is doing.
 - **Accounts:** an admin manages users. Each user has their own chats and a private folder.

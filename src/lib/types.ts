@@ -77,6 +77,8 @@ export interface HubState {
 	activeId: string | null;
 	hasClaudeToken: boolean;
 	connectors: ConnectorStatus[];
+	/** every request is split among all available agents, led by the first one */
+	teamMode: boolean;
 	/** the signed-in user */
 	me: { username: string; role: 'admin' | 'user' };
 }

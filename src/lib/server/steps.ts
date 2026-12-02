@@ -51,8 +51,12 @@ export function describe(name: string, input: any = {}): StepInfo {
 	switch (lower) {
 		case 'bash': {
 			const c = String(input?.command ?? '');
-			const relay = c.match(/agent-hub\s+send\s+([\w-]+)/);
-			if (relay) return { label: `Messaging ${relay[1]}`, detail: 'waiting for its reply', kind: 'relay' };
+			const relay = c.match(/agent-hub\s+send\s+(--no-wait\s+)?([\w-]+)/);
+			if (relay)
+				return relay[1]
+					? { label: `Handing a part to ${relay[2]}`, detail: short(c.replace(/^.*?--no-wait\s+[\w-]+\s*/, ''), 80), kind: 'relay' }
+					: { label: `Messaging ${relay[2]}`, detail: 'waiting for its reply', kind: 'relay' };
+			if (/agent-hub\s+wait\b/.test(c)) return { label: 'Waiting for teammates', detail: 'collecting their results', kind: 'relay' };
 			return { label: input?.description ? short(input.description, 70) : 'Running a command', detail: short(c), kind: RENDER_RE.test(c) ? 'render' : 'tool' };
 		}
 		case 'read':
