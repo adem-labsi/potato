@@ -30,7 +30,7 @@
 	let src = $derived(app ? `/artcraft/${app.id}/${app.bridge ? '?host=parent&author=You' : ''}` : '');
 
 	async function loadFiles() {
-		if (!app?.bridge || !app.opens.length) return;
+		if (!app?.opens.length) return;
 		const lists = await Promise.all(
 			(['me', 'shared'] as const).map((root) =>
 				fetch(`/api/files?root=${root}&find=${app!.opens.join(',')}`)
@@ -66,7 +66,8 @@
 		const res = await fetch(`/api/files/raw?root=${root}&path=${encodeURIComponent(path)}`).catch(() => null);
 		if (!res?.ok) return flash(`Could not read ${label(root, path)}`, 'err');
 		const bytes = await res.arrayBuffer();
-		frame.contentWindow.postMessage({ type: `${app.id}:open`, name: baseOf(path), bytes }, location.origin, [bytes]);
+		if (app.bridge) frame.contentWindow.postMessage({ type: `${app.id}:open`, name: baseOf(path), bytes }, location.origin, [bytes]);
+		else if (!(await dropInto(baseOf(path), bytes))) return flash(`${app.name} didn't take the file; try “Send again”`, 'err');
 		current = path;
 		curRoot = root;
 		pick = `${root}:${path}`;
@@ -88,6 +89,99 @@
 		if (target === current) dirty = false;
 		flash(`Saved to ${label(curRoot, target)}`);
 		loadFiles();
+	}
+
+	// ---- apps without the bridge: open files by dropping them on the app, catch its downloads as saves
+	const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	const MIME: Record<string, string> = {
+		png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml',
+		wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac', ogg: 'audio/ogg', m4a: 'audio/mp4', mp4: 'video/mp4',
+		webm: 'video/webm', mov: 'video/quicktime', pdf: 'application/pdf'
+	};
+
+	/** Wait for the app's canvas, then hand it the file as a drag-and-drop (all egui web apps accept drops). */
+	async function dropInto(name: string, bytes: ArrayBuffer) {
+		const w = frame?.contentWindow as (Window & typeof globalThis) | null;
+		const doc = frame?.contentDocument;
+		if (!w || !doc) return false;
+		let canvas: HTMLCanvasElement | null = null;
+		for (let i = 0; i < 80 && !(canvas = doc.querySelector('canvas')); i++) await sleep(250);
+		if (!canvas) return false;
+		if (!appBooted) {
+			await sleep(2500); // first open: let the app finish starting
+			appBooted = true;
+		}
+		const file = new w.File([bytes], name, { type: MIME[name.split('.').pop()?.toLowerCase() ?? ''] ?? '' });
+		const dt = new w.DataTransfer();
+		dt.items.add(file);
+		const r = canvas.getBoundingClientRect();
+		for (const type of ['dragenter', 'dragover', 'drop'])
+			canvas.dispatchEvent(new w.DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: dt, clientX: r.width / 2, clientY: r.height / 2 }));
+		return true;
+	}
+	let appBooted = false;
+
+	/** Inside the (same-origin) app: turn file downloads and save pickers into saves to the hub. */
+	function captureSaves() {
+		const w = frame?.contentWindow as (Window & typeof globalThis & { __hubSaves?: boolean }) | null;
+		if (!w || w.__hubSaves) return;
+		w.__hubSaves = true;
+		const grab = async (href: string, name: string) => {
+			try {
+				save(name || 'untitled', true, await (await w.fetch(href)).arrayBuffer());
+			} catch {
+				flash(`Couldn't capture ${name}`, 'err');
+			}
+		};
+		// apps often revoke the blob URL right after clicking; keep it alive long enough to read
+		const revoke = w.URL.revokeObjectURL.bind(w.URL);
+		w.URL.revokeObjectURL = (u: string) => void setTimeout(() => revoke(u), 60_000);
+		const click = w.HTMLAnchorElement.prototype.click;
+		w.HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+			if (this.download && /^(blob|data):/.test(this.href)) return void grab(this.href, this.download);
+			return click.call(this);
+		};
+		w.document.addEventListener(
+			'click',
+			(e) => {
+				const a = (e.target as Element | null)?.closest?.('a[download]') as HTMLAnchorElement | null;
+				if (a && /^(blob|data):/.test(a.href)) {
+					e.preventDefault();
+					grab(a.href, a.download);
+				}
+			},
+			true
+		);
+		// File System Access API saves (Chrome): hand back a handle that writes to the hub instead
+		const wx = w as unknown as { showSaveFilePicker?: (o?: { suggestedName?: string }) => Promise<unknown> };
+		if (wx.showSaveFilePicker)
+			wx.showSaveFilePicker = async (o) => {
+				const name = o?.suggestedName || 'untitled';
+				const parts: BlobPart[] = [];
+				const writable = {
+					write: async (d: unknown) => void parts.push(((d as { type?: string; data?: BlobPart })?.type === 'write' ? (d as { data: BlobPart }).data : d) as BlobPart),
+					seek: async () => {},
+					truncate: async () => {},
+					abort: async () => {},
+					close: async () => save(name, true, await new w.Blob(parts).arrayBuffer())
+				};
+				return { kind: 'file', name, createWritable: async () => writable, getFile: async () => new w.File(parts, name) };
+			};
+	}
+
+	function onFrameLoad() {
+		if (!app || app.bridge) return;
+		appBooted = false;
+		ready = true;
+		try {
+			captureSaves();
+		} catch {
+			/* not same-origin (opened elsewhere): downloads go to the browser */
+		}
+		const f = page.url.searchParams.get('file');
+		const want = pending ?? (f ? `${page.url.searchParams.get('root') === 'shared' ? 'shared' : 'me'}:${f}` : null);
+		pending = null;
+		if (want) openFile(want);
 	}
 
 	function onMessage(e: MessageEvent) {
@@ -139,7 +233,7 @@
 			<a class="btn ghost icon-only" href="/apps" aria-label="All apps"><Icon name="back" /></a>
 			{#if app.icon}<img src={app.icon} alt="" width="22" height="22" />{/if}
 			<h1>{app.name}</h1>
-			{#if app.bridge}
+			{#if app.bridge || app.opens.length}
 				<span class="doc" title={current ? label(curRoot, current) : ''}>
 					{#if current}
 						<span class="path">{label(curRoot, current)}</span>
@@ -159,8 +253,11 @@
 						/>
 					</div>
 				{/if}
+				{#if !app.bridge && current}
+					<button class="btn ghost sm" title="Hand the file to {app.name} again" onclick={() => openFile(`${curRoot}:${current}`)}><Icon name="refresh" size={14} />Send again</button>
+				{/if}
 			{:else}
-				<span class="muted note">This app saves by downloading. Upload results into My files from the Files tab.</span>
+				<span class="muted note">Saves from this app are stored in My files.</span>
 			{/if}
 			<a class="btn ghost sm" href={src} target="_blank" rel="noopener"><Icon name="external" size={14} />New tab</a>
 		</header>
@@ -177,6 +274,7 @@
 			bind:this={frame}
 			{src}
 			title="{app.name} — {app.purpose}"
+			onload={onFrameLoad}
 			allow="fullscreen; clipboard-read; clipboard-write"
 			allowfullscreen
 		></iframe>

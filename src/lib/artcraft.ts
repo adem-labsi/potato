@@ -6,7 +6,8 @@ export interface ArtApp {
 	purpose: string;
 	/** has a WebAssembly build the user can open in the browser */
 	web: boolean;
-	/** web build speaks the `?host=parent` postMessage bridge (open/save through the hub) */
+	/** web build speaks the `?host=parent` postMessage bridge (open/save through the hub); the other
+	 * web builds are handed files as a drop on their canvas, and their downloads are caught as saves */
 	bridge: boolean;
 	/** file extensions it opens (lower-case, no dot) */
 	opens: string[];
@@ -41,7 +42,7 @@ export const ARTCRAFT_APPS: ArtApp[] = [
 	{
 		id: 'deckcraft', name: 'DeckCraft', group: 'Documents', web: true, bridge: true, roots: true, multiRoot: true,
 		purpose: 'Presentations and slide decks (.pptx), export PDF.',
-		opens: ['pptx', 'potx', 'ppsx', 'deckcraft']
+		opens: ['pptx', 'potx', 'ppsx', 'odp', 'deckcraft']
 	},
 	{
 		id: 'pdfcraft', name: 'PdfCraft', group: 'Documents', web: true, bridge: true, roots: true,
@@ -51,37 +52,37 @@ export const ARTCRAFT_APPS: ArtApp[] = [
 	{
 		id: 'filmcraft', name: 'FilmCraft', group: 'Video & audio', web: true, bridge: true, roots: false,
 		purpose: 'Video editing: timeline, cuts, color, titles, sound; export MP4 and more.',
-		opens: ['fcproj', 'mp4', 'mov', 'mkv', 'webm', 'm4v', 'mp3', 'wav', 'm4a', 'aac', 'png', 'jpg', 'jpeg']
+		opens: ['fcproj', 'mp4', 'mov', 'mkv', 'webm', 'm4v', 'avi', 'mp3', 'wav', 'm4a', 'aac', 'flac', 'png', 'jpg', 'jpeg', 'webp']
 	},
 	{
 		id: 'effectcraft', name: 'EffectCraft', group: 'Video & audio', web: true, bridge: false, roots: true, multiRoot: true,
 		purpose: 'Motion graphics and compositing: animated titles, keyframes, effects; render video.',
-		opens: [], mcpExtra: ['--autosave']
+		opens: ['ecproj', 'mp4', 'mov', 'webm', 'png', 'jpg', 'jpeg', 'svg'], mcpExtra: ['--autosave']
 	},
 	{
 		id: 'soundcraft', name: 'SoundCraft', group: 'Video & audio', web: true, bridge: false, roots: true, multiRoot: true,
 		purpose: 'Audio workstation: record, edit and mix tracks, bounce WAV/MP3.',
-		opens: []
+		opens: ['scraft', 'wav', 'mp3', 'flac', 'ogg', 'm4a', 'aac', 'aif', 'aiff']
 	},
 	{
 		id: 'designcraft', name: 'DesignCraft', group: 'Design & images', web: true, bridge: false, roots: true, multiRoot: true,
 		purpose: 'Page layout and print design: brochures, posters, magazines; export PDF.',
-		opens: []
+		opens: ['designcraft', 'idml', 'indd', 'pdf']
 	},
 	{
 		id: 'figcraft', name: 'FigCraft', group: 'Design & images', web: true, bridge: true, roots: true, multiRoot: true,
 		purpose: 'Interface design and whiteboards: frames, components, prototypes.',
-		opens: ['fig', 'figcraft']
+		opens: ['fig', 'figcraft', 'sketch', 'penpot', 'svg']
 	},
 	{
 		id: 'photocraft', name: 'PhotoCraft', group: 'Design & images', web: true, bridge: false, roots: true,
 		purpose: 'Image editing: layers, masks, type, PSD files.',
-		opens: []
+		opens: ['pcraft', 'psd', 'psb', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'exr', 'tga']
 	},
 	{
 		id: 'vectorcraft', name: 'VectorCraft', group: 'Design & images', web: true, bridge: false, roots: true, multiRoot: true,
 		purpose: 'Vector illustration: SVG, logos, icons.',
-		opens: []
+		opens: ['svg', 'svgz', 'ai', 'ait', 'eps', 'wmf', 'pdf']
 	},
 	{
 		id: 'anicraft', name: 'AniCraft', group: 'Design & images', web: false, bridge: false, roots: true,
@@ -92,11 +93,36 @@ export const ARTCRAFT_APPS: ArtApp[] = [
 
 export const appById = (id: string) => ARTCRAFT_APPS.find((a) => a.id === id);
 
-/** Apps whose web build can open a file with this name through the bridge. */
+/** The app a file type opens in by default (others that can open it come after it). */
+const PRIMARY: Record<string, string> = Object.fromEntries(
+	Object.entries({
+		wordcraft: 'docx doc dotx odt rtf md txt html',
+		gridcraft: 'xlsx xlsm xls csv tsv ods',
+		deckcraft: 'pptx potx ppsx odp deckcraft',
+		pdfcraft: 'pdf',
+		filmcraft: 'fcproj mp4 mov mkv webm m4v avi',
+		effectcraft: 'ecproj',
+		soundcraft: 'scraft wav mp3 flac ogg m4a aac aif aiff',
+		designcraft: 'designcraft idml indd',
+		figcraft: 'fig figcraft sketch penpot',
+		photocraft: 'pcraft psd psb png jpg jpeg webp gif bmp tif tiff exr tga',
+		vectorcraft: 'svg svgz ai ait eps wmf'
+	}).flatMap(([app, exts]) => exts.split(' ').map((e) => [e, app]))
+);
+
+export const extOf = (fileName: string) => (fileName.includes('.') ? fileName.split('.').pop()!.toLowerCase() : '');
+
+/** Web apps that can open this file, the usual one for its type first. */
 export function appsFor(fileName: string) {
-	const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
-	return ARTCRAFT_APPS.filter((a) => a.bridge && a.opens.includes(ext));
+	const ext = extOf(fileName);
+	const primary = PRIMARY[ext];
+	return ARTCRAFT_APPS.filter((a) => a.web && a.opens.includes(ext)).sort(
+		(a, b) => Number(b.id === primary) - Number(a.id === primary)
+	);
 }
+
+export const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
+export const isImage = (fileName: string) => IMAGE_EXT.has(extOf(fileName));
 
 /** Default app set per agent kind: Claude handles many MCP tools well; keep a small model lean. */
 export const DEFAULT_APPS: Record<string, string[]> = {
