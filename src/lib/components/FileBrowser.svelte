@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
-	import { appsFor, type AppStatus } from '#lib/artcraft.ts';
+	import ImageViewer, { type ViewerImage } from './ImageViewer.svelte';
+	import { appsFor, isImage, type AppStatus } from '#lib/artcraft.ts';
 
 	interface Entry {
 		name: string;
@@ -29,6 +30,7 @@
 	let uploading = $state('');
 	let dragging = $state(false);
 	let picker: HTMLInputElement | undefined = $state();
+	let folderPicker: HTMLInputElement | undefined = $state();
 	let loadedAt = $state(Date.now());
 	let recheck: ReturnType<typeof setTimeout> | undefined;
 	const FRESH_MS = 6000;
@@ -64,23 +66,87 @@
 	const join = (name: string) => (path ? `${path}/${name}` : name);
 	const raw = (name: string, download = false) =>
 		`/api/files/raw?root=${root}&path=${encodeURIComponent(join(name))}${download ? '&download' : ''}`;
-	const openers = (name: string) =>
-		writable(root) ? apps.filter((a) => webReady.has(a.id) && appsFor(name).some((x) => x.id === a.id)) : [];
+	/** web apps that open this file, its usual app first */
+	const openers = (name: string) => {
+		if (!writable(root)) return [];
+		const byId = new Map(apps.filter((a) => webReady.has(a.id)).map((a) => [a.id, a]));
+		return appsFor(name)
+			.map((a) => byId.get(a.id))
+			.filter((a): a is AppStatus => !!a);
+	};
 
-	async function upload(files: FileList | File[]) {
-		for (const f of Array.from(files)) {
-			uploading = f.name;
-			const res = await fetch(`/api/files/raw?root=${root}&path=${encodeURIComponent(join(f.name))}`, { method: 'PUT', body: f }).catch(() => null);
-			if (!res?.ok) err = `Upload of ${f.name} failed`;
-		}
-		uploading = '';
-		load();
+	// image viewer over the images in this folder
+	let viewing: number | null = $state(null);
+	let imageEntries = $derived(entries.filter((e) => !e.dir && isImage(e.name)));
+	let viewerImages: ViewerImage[] = $derived(
+		imageEntries.map((e) => {
+			const app = openers(e.name)[0];
+			return {
+				src: raw(e.name),
+				name: e.name,
+				size: e.size,
+				download: raw(e.name, true),
+				openHref: app ? `/apps/${app.id}?root=${root}&file=${encodeURIComponent(join(e.name))}` : undefined,
+				openLabel: app ? `Open in ${app.name}` : undefined,
+				openIcon: app?.icon
+			};
+		})
+	);
+	function openFile(ev: MouseEvent, e: Entry) {
+		if (!isImage(e.name) || ev.ctrlKey || ev.metaKey || ev.shiftKey) return; // normal link otherwise
+		ev.preventDefault();
+		viewing = imageEntries.indexOf(e);
 	}
 
-	function onDrop(e: DragEvent) {
+	/** Upload files, each at its path relative to the current folder (keeps a dropped/picked folder's tree). */
+	async function upload(items: { file: File; rel: string }[]) {
+		const total = items.length;
+		let done = 0;
+		let failed = 0;
+		for (const { file, rel } of items) {
+			uploading = total > 1 ? `${done + 1}/${total} ${rel}` : rel;
+			const res = await fetch(`/api/files/raw?root=${root}&path=${encodeURIComponent(join(rel))}`, { method: 'PUT', body: file }).catch(() => null);
+			if (!res?.ok) failed++;
+			done++;
+		}
+		uploading = '';
+		err = failed ? `${failed} of ${total} uploads failed` : '';
+		load();
+	}
+	const fromList = (list: FileList) =>
+		Array.from(list).map((file) => ({ file, rel: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name }));
+
+	/** Walk dropped folders (FileSystemEntry API) into a flat list with relative paths. */
+	async function fromDrop(dt: DataTransfer) {
+		const out: { file: File; rel: string }[] = [];
+		const walk = async (entry: FileSystemEntry, prefix: string): Promise<void> => {
+			if (entry.isFile)
+				out.push({ file: await new Promise<File>((r, j) => (entry as FileSystemFileEntry).file(r, j)), rel: prefix + entry.name });
+			else if (entry.isDirectory) {
+				const reader = (entry as FileSystemDirectoryEntry).createReader();
+				// readEntries returns batches until it returns an empty one
+				for (;;) {
+					const batch = await new Promise<FileSystemEntry[]>((r, j) => reader.readEntries(r, j));
+					if (!batch.length) break;
+					for (const child of batch) await walk(child, `${prefix}${entry.name}/`);
+				}
+			}
+		};
+		const entries = Array.from(dt.items)
+			.map((i) => i.webkitGetAsEntry?.())
+			.filter((e): e is FileSystemEntry => !!e);
+		if (!entries.length) return fromList(dt.files);
+		for (const e of entries) await walk(e, '');
+		return out;
+	}
+
+	async function onDrop(e: DragEvent) {
 		e.preventDefault();
 		dragging = false;
-		if (writable(root) && e.dataTransfer?.files.length) upload(e.dataTransfer.files);
+		if (writable(root) && e.dataTransfer) {
+			const items = await fromDrop(e.dataTransfer);
+			if (items.length) upload(items);
+		}
 	}
 
 	function size(n: number) {
@@ -124,7 +190,11 @@
 			{/each}
 		</nav>
 		{#if writable(root)}
-			<input bind:this={picker} type="file" multiple hidden onchange={(e) => e.currentTarget.files && upload(e.currentTarget.files)} />
+			<input bind:this={picker} type="file" multiple hidden onchange={(e) => { if (e.currentTarget.files) upload(fromList(e.currentTarget.files)); e.currentTarget.value = ''; }} />
+			<input bind:this={folderPicker} type="file" webkitdirectory multiple hidden onchange={(e) => { if (e.currentTarget.files) upload(fromList(e.currentTarget.files)); e.currentTarget.value = ''; }} />
+			<button class="btn sm" disabled={!!uploading} onclick={() => folderPicker?.click()} title="Upload a whole folder (keeps its sub-folders)">
+				<Icon name="folder" size={14} />Upload folder
+			</button>
 			<button class="btn sm" disabled={!!uploading} onclick={() => picker?.click()}>
 				<Icon name="upload" size={14} />{uploading ? `Uploading ${uploading}…` : 'Upload'}
 			</button>
@@ -160,7 +230,7 @@
 				<div class="row" role="row">
 					<span class="c-name" role="cell">
 						<span class="ico"><Icon name="file" size={16} /></span>
-						<a class="nm" href={raw(e.name)} target="_blank" rel="noopener">{e.name}</a>
+						<a class="nm" href={raw(e.name)} target="_blank" rel="noopener" onclick={(ev) => openFile(ev, e)}>{e.name}</a>
 						{#if loadedAt - e.mtime < FRESH_MS || e.name.includes('.part-')}
 							<span class="fresh" title="Being written right now"><span class="spinner" aria-hidden="true"></span>writing…</span>
 						{/if}
@@ -168,6 +238,9 @@
 					<span class="c-size muted" role="cell">{size(e.size)}</span>
 					<span class="c-date muted" role="cell">{when(e.mtime)}</span>
 					<span class="c-act" role="cell">
+						{#if isImage(e.name)}
+							<button class="btn sm ghost" onclick={() => (viewing = imageEntries.indexOf(e))}>View</button>
+						{/if}
 						{#each op.slice(0, 1) as a}
 							<a class="btn sm" href="/apps/{a.id}?root={root}&file={encodeURIComponent(join(e.name))}" title="Open in {a.name}">
 								{#if a.icon}<img src={a.icon} alt="" width="14" height="14" />{/if}Open in {a.name}
@@ -184,7 +257,7 @@
 					{root === 'me'
 						? 'Nothing here yet. Only you (and admins) can see this folder. Agents save what they make for you here; drop files to upload.'
 						: root === 'shared'
-							? 'Nothing shared yet. Everyone on the hub can see and change files here. Drop files to upload.'
+							? 'Nothing shared yet. Everyone on the hub can see and change files here. Drop files or folders to upload.'
 							: root === 'scratchpad'
 								? 'Your agents’ temporary files appear here.'
 								: 'No user folders yet.'}
@@ -193,6 +266,8 @@
 		{/each}
 	</div>
 </div>
+
+<ImageViewer images={viewerImages} bind:index={viewing} />
 
 <style>
 	.fb {
