@@ -359,7 +359,7 @@
 	}
 	.row {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 80px 130px minmax(120px, auto);
+		grid-template-columns: minmax(0, 1fr) 80px 130px 290px;
 		align-items: center;
 		gap: var(--space-3);
 		width: 100%;
