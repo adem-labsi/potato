@@ -6,6 +6,7 @@
 	import ActivityBar from '#lib/components/ActivityBar.svelte';
 	import RunSteps from '#lib/components/RunSteps.svelte';
 	import FileChips, { fmtSize } from '#lib/components/FileChips.svelte';
+	import RefPicker from '#lib/components/RefPicker.svelte';
 	import type { FileRef } from '#lib/types.ts';
 	import { agentStatus, ordinal, useHub } from '#lib/hub.svelte.ts';
 	import type { PageProps } from './$types';
@@ -58,6 +59,21 @@
 			}
 		}
 	}
+	// /ref: pick existing files from My files / Shared to reference (no upload needed)
+	let refOpen = $state(false);
+	function onComposerInput() {
+		const m = input.match(/(^|\s)\/ref$/);
+		if (m) {
+			input = input.slice(0, input.length - 4).replace(/\s$/, m[1] ? ' ' : '');
+			refOpen = true;
+		}
+	}
+	function addRefs(files: FileRef[]) {
+		const have = new Set(attached.map((f) => `${f.root}:${f.path}`));
+		attached = [...attached, ...files.filter((f) => !have.has(`${f.root}:${f.path}`))];
+		composer?.focus();
+	}
+
 	function onPaste(e: ClipboardEvent) {
 		const files = e.clipboardData?.files;
 		if (files?.length) {
@@ -289,13 +305,13 @@
 				{:else}
 					<span class="tone-limit">No available agent</span>
 				{/if}
-				<span class="keys"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline · <kbd>/</kbd> focus</span>
+				<span class="keys"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline · <kbd>/ref</kbd> files · <kbd>/</kbd> focus</span>
 			</label>
 			{#if attached.length || uploading}
 				<ul class="attached" aria-label="Attachments">
 					{#each attached as f, i (f.path)}
 						<li>
-							<Icon name="file" size={13} /><span class="an">{f.name}</span><span class="as">{fmtSize(f.size)}</span>
+							<Icon name={f.path.startsWith('uploads/') ? 'file' : 'folder'} size={13} /><span class="an" title="{f.root === 'shared' ? '/shared' : 'My files'}/{f.path}">{f.name}</span><span class="as">{fmtSize(f.size)}</span>
 							<button type="button" class="btn ghost icon-only sm" aria-label="Remove {f.name}" onclick={() => (attached = attached.filter((_, j) => j !== i))}><Icon name="x" size={12} /></button>
 						</li>
 					{/each}
@@ -307,7 +323,11 @@
 				<button type="button" class="btn icon-only attach" aria-label="Attach files" title="Attach files (or drop / paste them)" onclick={() => picker?.click()}>
 					<Icon name="upload" />
 				</button>
+				<button type="button" class="btn icon-only attach" aria-label="Reference files (/ref)" title="Reference files from My files or Shared (type /ref)" onclick={() => (refOpen = true)}>
+					<Icon name="folder" />
+				</button>
 				<textarea
+					oninput={onComposerInput}
 					onpaste={onPaste}
 					id="composer"
 					class="input"
@@ -326,6 +346,7 @@
 </div>
 
 <AgentDialog bind:agentId={settingsFor} apps={data.apps} />
+<RefPicker bind:open={refOpen} onpick={addRefs} />
 
 <style>
 	.page {
