@@ -23,9 +23,17 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	if (!params.path && !url.pathname.endsWith('/')) redirect(308, `${url.pathname}/${url.search}`);
 
 	const base = resolve(webDir(app.id));
-	const full = resolve(base, '.' + sep + (params.path || 'index.html'));
+	let full = resolve(base, '.' + sep + (params.path || 'index.html'));
 	if (!full.startsWith(base + sep)) error(400, 'Bad path');
-	const s = await stat(full).catch(() => null);
+	let s = await stat(full).catch(() => null);
+	// PhotoCraft's split build loads app/photocraft-web.js, which imports ./snippets/… relative to
+	// app/, but the release ships snippets/ only at the top level: serve those from there.
+	const snip = params.path?.match(/^[^/]+\/(snippets\/.+)$/);
+	if (!s && snip) {
+		full = resolve(base, '.' + sep + snip[1]);
+		if (!full.startsWith(base + sep)) error(400, 'Bad path');
+		s = await stat(full).catch(() => null);
+	}
 	if (!s?.isFile()) error(404, 'Not found');
 
 	const ext = extname(full).toLowerCase();
