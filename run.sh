@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build and (re)start Agent Hub with whatever this machine has:
-#   podman → docker → nerdctl → native (Node.js, no container)
+#   podman → docker → nerdctl → native (Rust toolchain, no container)
 # Force one with RUNTIME=podman|docker|nerdctl|native. Local settings come from .hub.env.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -60,6 +60,7 @@ VOLUMES=(
 summary() {
 	echo
 	say "Agent Hub running at $ORIGIN  (listening on $BIND:$PORT)"
+	echo "    Open it with the desktop app (README.md, \"Desktop app\"); there are no pages for a browser"
 	echo "    Folders: $USERS  $SHARED  $SCRATCHPAD"
 	echo "    First sign-in: admin / ${ADMIN_PASSWORD:-admin} (change it under your name → Account)"
 }
@@ -105,7 +106,7 @@ artcraft_source() { # $1 = runtime, $2 = existing image name
 	else
 		say "ArtCraft: fetching the latest stable releases from GitHub (Layer refresh #$REFRESH)"
 	fi
-	say "Agent CLIs: installing the latest Claude Code, OpenCode and Freebuff from npm"
+	say "Agent CLIs: installing the latest Claude Code, OpenCode and Freebuff"
 }
 
 case "$RUNTIME" in
@@ -156,29 +157,22 @@ TXT
 		read -rp "Run natively anyway? [y/N] " ans
 		[[ "$ans" =~ ^[Yy]$ ]] || die "cancelled."
 	fi
-	command -v node >/dev/null || die "Node.js 22+ is required (https://nodejs.org)."
-	[ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ] || die "Node.js 22+ is required (found $(node -v))."
-	PNPM=(pnpm)
-	command -v pnpm >/dev/null || PNPM=(corepack pnpm)
-	"${PNPM[@]}" --version >/dev/null 2>&1 || die "pnpm is required: corepack enable, or npm i -g pnpm"
+	command -v cargo >/dev/null || die "Rust is required to build the hub (https://rustup.rs)."
 
 	DATA=${DATA_DIR:-$PWD/.data}
 	ART=${ARTCRAFT_DIR:-$DATA/artcraft}
+	BIN=${CARGO_TARGET_DIR:-$PWD/target}/release
 	mkdir -p "$DATA/bin"
-	# export before building: the build loads the server code, which reads these
+	say "Building the hub"
+	cargo build --release --locked -p hubd -p hub-tools
+	# the agents call agent-hub to talk to each other
+	for p in hubd agent-hub blender-mcp hub-fetch; do ln -sf "$(realpath "$BIN/$p")" "$DATA/bin/$p"; done
+
 	export HOST="$BIND" PORT ORIGIN BODY_SIZE_LIMIT=4G DISABLE_AUTOUPDATER=1 \
 		DATA_DIR="$DATA" WORKSPACE_DIR="$WORKSPACE" SHARED_DIR="$SHARED" USERS_DIR="$USERS" SCRATCH_DIR="$SCRATCHPAD" \
-		ARTCRAFT_DIR="$ART" PATH="$DATA/bin:$ART/bin:$PATH"
+		SKILLS_DIR="${SKILLS_DIR:-$PWD/skills}" ARTCRAFT_DIR="$ART" PATH="$DATA/bin:$ART/bin:$PATH"
 
-	say "Installing dependencies and building"
-	"${PNPM[@]}" install --frozen-lockfile
-	"${PNPM[@]}" build
-
-	# the agents call this CLI to talk to each other
-	ln -sf "$PWD/scripts/agent-hub.mjs" "$DATA/bin/agent-hub"
-	chmod +x scripts/agent-hub.mjs
-
-	# ArtCraft apps (optional, x86_64 only): downloaded and unpacked by Node, no extra tools needed.
+	# ArtCraft apps (optional, x86_64 only): downloaded, verified and unpacked by hub-fetch.
 	# Always resolve the latest stable releases unless ARTCRAFT_OFFLINE=1.
 	if [ "${ARTCRAFT:-1}" = 0 ]; then
 		warn "ARTCRAFT=0: skipping the ArtCraft apps."
@@ -188,7 +182,7 @@ TXT
 		say "ArtCraft: offline mode, using local binaries from $ART"
 	elif [ "$(uname -m)" = x86_64 ]; then
 		say "Installing the latest stable ArtCraft apps into $ART"
-		ARTCRAFT_CACHE="$ARTCRAFT_CACHE" node artcraft/fetch.mjs artcraft/releases.txt "$ART"
+		ARTCRAFT_CACHE="$ARTCRAFT_CACHE" hub-fetch artcraft artcraft/releases.txt "$ART"
 	else
 		warn "skipping ArtCraft apps (release binaries are x86_64 only); agents won't have them."
 	fi
@@ -198,16 +192,16 @@ TXT
 	elif [ "$(uname -m)" = x86_64 ]; then
 		BLENDER_DIR=${BLENDER_DIR:-$DATA/blender}
 		say "Installing the latest stable Blender into $BLENDER_DIR"
-		BLENDER_CACHE=${BLENDER_CACHE:-$HOME/.cache/agent-hub/blender} node scripts/fetch-blender.mjs "$BLENDER_DIR" || warn "Blender install failed; Blender MCP will be unavailable."
+		BLENDER_CACHE=${BLENDER_CACHE:-$HOME/.cache/agent-hub/blender} hub-fetch blender "$BLENDER_DIR" || warn "Blender install failed; Blender MCP will be unavailable."
 		[ -x "$BLENDER_DIR/blender" ] && export BLENDER_BIN="$BLENDER_DIR/blender" PATH="$BLENDER_DIR:$PATH"
 	fi
 	for cli in claude opencode freebuff; do
-		command -v "$cli" >/dev/null || warn "'$cli' isn't installed: pnpm add -g @anthropic-ai/claude-code opencode-ai freebuff"
+		command -v "$cli" >/dev/null || warn "'$cli' isn't installed. To add it: CLI_CACHE=~/.cache/agent-hub/cli $DATA/bin/hub-fetch cli $cli $DATA/bin"
 	done
 
 	say "Starting on $BIND:$PORT (Ctrl+C stops it)"
 	summary
-	NODE_ENV=production exec node build
+	exec hubd
 	;;
 
 *) die "unknown RUNTIME=$RUNTIME (use podman, docker, nerdctl or native)" ;;

@@ -1,8 +1,8 @@
 # Agent Hub
 
-A self-hosted web app (SvelteKit SSR, adapter-node) that drives coding-agent CLIs (Claude Code, OpenCode
-and Freebuff) from one chat box, bundled with the ArtCraft apps for documents, video and design, plus a
-shared headless Blender MCP server. It runs in podman.
+A self-hosted hub that drives coding-agent CLIs (Claude Code, OpenCode and Freebuff) from one chat box,
+bundled with the ArtCraft apps for documents, video and design, plus a shared headless Blender MCP server.
+The server is written in Rust and runs in podman; you use it through a Qt desktop app.
 
 ## Features
 
@@ -13,7 +13,7 @@ shared headless Blender MCP server. It runs in podman.
   with files, branches, commits, diffs, pull, and a project-scoped file browser. Every project sandbox gets
   the **same single hub connection**: the `agent-hub` CLI and per-run token for the agent-to-agent relay,
   the shared MCP servers and the shared skills. Create a new git repository or clone an existing repo.
-- **Shared MCP servers** (same for every agent, in every sandbox): **Blender** (headless `blender-mcp.mjs`
+- **Shared MCP servers** (same for every agent, in every sandbox): **Blender** (headless `blender-mcp`
   with `blender_run_python`, `blender_run_script`, `blender_render`, `blender_version`), every installed
   **ArtCraft** app, and connected online services (OpenArt, Magnific). All 12 ArtCraft apps are enabled by
   default.
@@ -48,24 +48,26 @@ shared headless Blender MCP server. It runs in podman.
 - **Online services:** OpenArt and Magnific remote MCP servers. An admin connects them with OAuth; the hub
   registers itself as the client and refreshes tokens.
 
-| Page | URL |
-|---|---|
-| Chats | `/` |
-| Projects | `/projects`, `/projects/<id>` |
-| Files | `/files` |
-| Apps & services | `/apps`, `/apps/<id>?root=me&file=<path>` |
-| Users (admin) | `/admin/users` |
-| Account | `/account` |
+## Desktop app
+
+The Qt app is the hub's client. The hub itself serves no pages to open in a browser.
+
+    ./desktop/install.sh      # adds Agent Hub to the desktop and the app menu
+
+The app connects to the hub on this computer unless you tell it otherwise. For another hub (or another port),
+enter its address in the server field of the sign-in screen, or start the app with `AGENT_HUB_SERVER`:
+
+    AGENT_HUB_SERVER=https://hub.example.com
 
 ## Run locally
 
-    ./run.sh          # build and start Agent Hub on http://localhost:4628
+    ./run.sh          # build and start the hub on http://localhost:4628
 
 `run.sh` uses the first runtime it finds that works: **podman**, then **docker**, then **nerdctl**. Without
-any of them it offers to run **natively** with Node.js 22+ and pnpm. In that case the agents run directly on
+any of them it offers to run **natively**, built with Cargo (needs the Rust toolchain). In that case the agents run directly on
 your machine with no sandbox, so it asks first (`ALLOW_NATIVE=1` skips the question). Every build/update
-resolves the latest stable ArtCraft releases and latest stable Blender; `ARTCRAFT=0` / `BLENDER=0` skip
-them, and `ARTCRAFT_OFFLINE=1` uses the locally cached ArtCraft binaries. Force a runtime with
+resolves the latest stable ArtCraft releases and latest stable Blender. A native run can skip them with
+`ARTCRAFT=0` / `BLENDER=0`, and `ARTCRAFT_OFFLINE=1` uses the locally cached ArtCraft binaries. Force a runtime with
 `RUNTIME=podman|docker|nerdctl|native ./run.sh`.
 
 | Runtime | How files you share with the container stay yours |
@@ -74,7 +76,7 @@ them, and `ARTCRAFT_OFFLINE=1` uses the locally cached ArtCraft binaries. Force 
 | docker / nerdctl | the container runs as your uid, or as root in rootless mode (that root is you on the host) |
 | native | runs as you; data in `./.data` |
 
-Sign in as **admin / admin** the first time (or set `ADMIN_PASSWORD` before the first start), then
+Open the desktop app, set its server to that address and sign in as **admin / admin** the first time (or set `ADMIN_PASSWORD` before the first start), then
 change the password under your name → Account.
 
 `run.sh` reads optional local settings from `.hub.env` (never committed). Variables you set on the command line
@@ -82,7 +84,7 @@ override the file:
 
     BIND=0.0.0.0                     # listen on the LAN instead of 127.0.0.1 only
     PORT=4628
-    ORIGIN=http://192.0.2.10:4628    # the URL people use (OAuth callbacks, cookies)
+    ORIGIN=http://192.0.2.10:4628    # the address the app connects to (OAuth callbacks, cookies)
     ADMIN_PASSWORD=change-me         # first account, used only while no accounts exist
 
 | Host (default) | Container | Purpose |
@@ -103,17 +105,17 @@ service and optional Caddy HTTPS.
 
 ## Development
 
-    pnpm install
-    pnpm dev        # agents/ArtCraft need the container; the UI runs without them
-    pnpm check
+| Crate | What |
+|---|---|
+| `crates/hubd` | the server |
+| `crates/tools` | `agent-hub` (the agents' command line), `blender-mcp` (Blender MCP server), `hub-fetch` (verified downloads of ArtCraft, Blender and the agent CLIs) |
+| `crates/app` | the Qt desktop app |
 
-The UI follows `design-system/agent-hub/MASTER.md` (generated with the UI/UX Pro Max skill), restyled to
-match the ArtCraft apps. Tokens live in `src/app.css`. The shared agent skills live in `skills/` and are
-linked into every agent/sandbox by the hub. The Claude Code skills used while designing the UI aren't part
-of the shared bundle; install them into `.claude/skills/` if you want them:
+    cargo test                      # hubd and tools
+    cargo build --release -p hubd -p hub-tools
 
-- UI/UX Pro Max: <https://github.com/nextlevelbuilder/ui-ux-pro-max-skill> (`.claude/skills/ui-ux-pro-max`)
-- Hallmark, Design Critique, Design Engineering: <https://github.com/nexu-io/open-design>
+The server and the app talk over the HTTP API described in [crates/API.md](crates/API.md). The shared agent
+skills live in `skills/` and are linked into every agent and sandbox by the hub.
 
 ## Security notes
 

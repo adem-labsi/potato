@@ -1,27 +1,15 @@
-node_modules
+# Build output
+/target/
+.qmlls.ini
+__pycache__/
+*.pyc
 
-# Output
-.output
-.vercel
-.netlify
-.wrangler
-.cloudflare
-/.svelte-kit
-/build
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Env
+# Local settings
 .env
 .env.*
 !.env.example
-!.env.test
-
-# Vite
-vite.config.js.timestamp-*
-vite.config.ts.timestamp-*
+.DS_Store
+Thumbs.db
 
 # Agent Hub: local settings and runtime data (never commit)
 .hub.env
@@ -33,9 +21,6 @@ vite.config.ts.timestamp-*
 /agent-hub.tar.gz
 *.part-*
 
-# third-party Claude skills used while designing the UI (install them yourself, see README)
+# third-party Claude skills and agent state used while working on the hub
 /.claude/
-
-__pycache__/
-*.pyc
-/target/
+/.freebuff/

@@ -1,0 +1,322 @@
+// What every screen shares: the hub's live state, navigation, questions to the user, requests.
+pragma Singleton
+import QtQuick
+import AgentHub
+
+QtObject {
+    id: hub
+
+    property Backend backend: Backend {}
+    readonly property var icons: JSON.parse(backend.icons())
+
+    // ---- state (parts that rarely change are kept apart, so lists aren't rebuilt on every step)
+    property var agents: ({})
+    property var order: []
+    property var tiles: []
+    property var projects: []
+    property var connectors: []
+    property var shared: ({ apps: [], connectors: [], blender: false })
+    property var skills: []
+    property var me: ({ username: "", role: "user" })
+    property string activeId: ""
+    property string projectId: ""
+    property bool teamMode: false
+    property var apps: []
+    property bool live: false
+    property int filesVersion: 0
+    property real now: Date.now()
+    property string notice: ""
+    property var uploads: ({ count: 0, items: [] })
+    property int landed: 0
+
+    readonly property bool admin: me.role === "admin"
+    readonly property var active: activeId ? agents[activeId] || null : null
+    readonly property var project: projects.find(p => p.id === projectId) || null
+    readonly property string projectPath: pathOf(project)
+    readonly property var working: order.filter(id => agents[id] && agents[id].activity)
+
+    /// per agent: ListModel of messages { mid, meta, rows: [{ t, row }] }
+    property var chats: ({})
+    signal chatChanged(string agent)
+    /// opened steps survive scrolling and updates
+    property var openSteps: ({})
+
+    // ---- navigation
+    property string stage: "starting" // starting, error, login, ready
+    property string stageDetail: ""
+    property string page: "projects"
+    property var args: ({})
+    /// the project on screen: follows the selection, but never throws away unsaved app changes
+    property string shown: ""
+    property bool dirty: false
+    readonly property bool gated: ["chat", "files", "apps", "app"].includes(page)
+    readonly property var nav: {
+        const out = []
+        if (project)
+            out.push({ page: "chat", label: "Chat" }, { page: "files", label: "Files" }, { page: "apps", label: "Apps" })
+        if (admin)
+            out.push({ page: "users", label: "Users" })
+        return out
+    }
+    property string agentDialog: ""
+
+    signal confirmAsked(string text, string yes, bool danger, var then)
+    signal promptAsked(string title, string value, var then)
+    signal viewerAsked(var images, int index)
+    signal raiseAsked()
+
+    function pathOf(p) { return p && !p.personal ? "projects/" + p.slug : "" }
+
+    function go(target, a) {
+        const leave = () => {
+            dirty = false
+            args = a || {}
+            page = target
+            if (gated) {
+                shown = projectId
+                if (!projectId)
+                    page = "projects"
+            }
+        }
+        if (dirty && page === "app")
+            confirm((args.name || "The open app") + " has unsaved changes. Leave anyway?", "Leave", leave)
+        else
+            leave()
+    }
+    function confirm(text, yes, then, danger) { confirmAsked(text, yes, !!danger, then) }
+    function prompt(title, value, then) { promptAsked(title, value, then) }
+
+    function selectProject(id, then) {
+        act({ action: "projectSetActive", id: id }, r => {
+            if (!r.error && then)
+                then()
+        })
+    }
+
+    // ---- requests
+    property var waiting: ({})
+    function request(method, path, body, then) {
+        waiting[backend.request(method, path, body ? JSON.stringify(body) : "")] = then || (() => {})
+    }
+    /// Runs an action; a failure shows as a notice. `then` gets the reply.
+    function act(body, then) {
+        notice = ""
+        request("POST", "/api/action", body, (r, status) => {
+            if (r.error || status < 200 || status > 299) {
+                r.error = r.error || "Request failed (" + status + ")"
+                notice = r.error
+            }
+            if (then)
+                then(r)
+        })
+    }
+    function later(id, then) { waiting[id] = then }
+
+    property Connections events: Connections {
+        target: hub.backend
+        function onReply(id, status, payload) {
+            const f = hub.waiting[id]
+            delete hub.waiting[id]
+            if (f)
+                f(JSON.parse(payload), status)
+        }
+        function onStage(name, detail) {
+            if (name === "ready") {
+                hub.apps = JSON.parse(detail) || []
+                hub.live = true
+                if (hub.stage !== "ready") {
+                    hub.page = hub.projectId ? "chat" : "projects"
+                    hub.args = {}
+                    hub.dirty = false
+                }
+                hub.shown = hub.projectId
+            } else {
+                hub.stageDetail = detail
+                hub.agentDialog = ""
+                if (name === "login")
+                    hub.chats = {}
+            }
+            hub.stage = name
+        }
+        function onView(payload) { hub.setView(JSON.parse(payload)) }
+        function onChat(agent, ops) { hub.applyChat(agent, JSON.parse(ops)) }
+        function onFiles() { hub.filesVersion++ }
+        function onLive(on) { hub.live = on }
+        function onUploads(payload, landed) {
+            hub.uploads = JSON.parse(payload)
+            if (landed)
+                hub.landed++
+        }
+        function onRaise() { hub.raiseAsked() }
+    }
+
+    function keep(name, value) {
+        if (JSON.stringify(hub[name]) !== JSON.stringify(value))
+            hub[name] = value
+    }
+    function setView(s) {
+        agents = s.agents
+        keep("order", s.order.filter(id => s.agents[id]))
+        keep("tiles", order.filter(id => s.agents[id].enabled))
+        keep("projects", s.projects)
+        keep("connectors", s.connectors)
+        keep("shared", s.shared)
+        keep("skills", s.skills)
+        keep("me", s.me)
+        activeId = s.activeId || ""
+        teamMode = s.teamMode
+        projectId = s.activeProjectId || ""
+        if (gated && !dirty) {
+            // the open app showed a file of the previous project
+            if (shown !== projectId && page === "app")
+                page = "apps"
+            shown = projectId
+            if (!projectId)
+                page = "projects"
+        }
+    }
+
+    property Component listModel: Component { ListModel {} }
+    function chatOf(id) {
+        if (!chats[id])
+            chats[id] = listModel.createObject(hub)
+        return chats[id]
+    }
+    function rowsOf(m) { return m.rows.map(r => ({ t: JSON.parse(r).t, row: r })) }
+    function applyChat(agent, ops) {
+        const model = chatOf(agent)
+        for (const op of ops) {
+            if (op.op === "reset") {
+                model.clear()
+                for (const m of op.all)
+                    model.append({ mid: m.id, meta: m.meta, rows: rowsOf(m) })
+            } else if (op.op === "add") {
+                model.append({ mid: op.m.id, meta: op.m.meta, rows: rowsOf(op.m) })
+            } else if (op.op === "drop") {
+                model.remove(0, op.n)
+            } else if (op.op === "set" && op.i < model.count) {
+                const item = model.get(op.i)
+                if (item.meta !== op.m.meta)
+                    model.setProperty(op.i, "meta", op.m.meta)
+                // only rows that changed are touched: the rest keep their selection and open steps
+                const rows = rowsOf(op.m), have = item.rows
+                while (have.count > rows.length)
+                    have.remove(have.count - 1)
+                rows.forEach((r, i) => {
+                    if (i >= have.count)
+                        have.append(r)
+                    else if (have.get(i).row !== r.row)
+                        have.set(i, r)
+                })
+            }
+        }
+        chatChanged(agent)
+    }
+
+    property Timer clock: Timer {
+        interval: 1000
+        repeat: true
+        running: hub.order.some(id => hub.agents[id] && (hub.agents[id].busy || hub.agents[id].activity || hub.agents[id].limitedUntil))
+        triggeredOnStart: true
+        onTriggered: hub.now = Date.now()
+    }
+    property Timer noticeTimer: Timer {
+        interval: 6000
+        running: hub.notice !== ""
+        onTriggered: hub.notice = ""
+    }
+    onNoticeChanged: if (notice) noticeTimer.restart()
+
+    // ---- agents
+    function status(a) {
+        if (!a || !a.connected)
+            return { label: "Not connected", tone: "off" }
+        if (a.limitedUntil && a.limitedUntil > now)
+            return { label: "Limited until " + time(a.limitedUntil), tone: "limit" }
+        if (a.busy)
+            return { label: "Working…", tone: "busy" }
+        return a.enabled ? { label: "Ready", tone: "ok" } : { label: "Disabled", tone: "idle" }
+    }
+    function ordinal(i) { return ["Master", "2nd", "3rd"][i] || (i + 1) + "th" }
+    function appName(id) { const a = apps.find(x => x.id === id); return a ? a.name : id }
+
+    // ---- files
+    function enc(s) { return encodeURIComponent(s) }
+    function rawPath(root, path) { return "/api/files/raw?root=" + root + "&path=" + enc(path) }
+    function media(path) { return backend.media + path }
+    function ext(name) { return name.includes(".") ? name.split(".").pop().toLowerCase() : "" }
+    function kindOf(name) {
+        const e = ext(name)
+        return ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"].includes(e) ? "image"
+             : ["mp4", "webm", "mov", "m4v"].includes(e) ? "video"
+             : ["mp3", "wav", "m4a", "ogg", "aac"].includes(e) ? "audio" : "file"
+    }
+    /// installed web apps that open this file, the usual one for its type first
+    function openers(name) {
+        const e = ext(name)
+        const can = apps.filter(a => a.web && a.webInstalled && a.opens.includes(e))
+        const usual = a => (a.primary || []).includes(e) ? 0 : 1
+        return can.sort((a, b) => usual(a) - usual(b))
+    }
+    function iconOf(app) { return app && app.icon ? media(app.icon) : "" }
+    function openInApp(app, root, path) { go("app", { id: app.id, name: app.name, root: root, file: path }) }
+    function openWeb(url) { if (/^(https?|mailto):/i.test(url)) Qt.openUrlExternally(url) }
+
+    /// Opens a hub file with the computer's own program for it.
+    function openFile(root, path) {
+        const name = path.split("/").pop()
+        if (kindOf(name) === "image")
+            return viewerAsked([{ root: root, path: path, name: name }], 0)
+        // things that run when opened are only saved
+        if (/^(desktop|sh|run|appimage|exe|msi|bat|cmd|jar|py|pl|rb|js|vbs|ps1)$/.test(ext(name)))
+            return download(root, path)
+        later(backend.fetch(rawPath(root, path), name, true), r => {
+            if (r.error)
+                notice = r.error
+            else if (!Qt.openUrlExternally(r.url))
+                notice = "No program on this computer opens " + name
+        })
+    }
+    signal saved(string text)
+    function download(root, path) {
+        const name = path.split("/").pop()
+        later(backend.fetch(rawPath(root, path) + "&download", name, false), r => r.error ? notice = r.error : saved("Saved to " + r.path))
+    }
+    /// Link in a message: the web, or a hub file as hub:<root>:<encoded path>
+    function openLink(href) {
+        const m = /^hub:(me|shared):(.*)$/.exec(href)
+        if (m)
+            openFile(m[1], decodeURIComponent(m[2]))
+        else
+            openWeb(href)
+    }
+    /// Signed-in page of the hub in the system browser
+    function openHubPage(path) {
+        request("POST", "/api/ticket", {}, r => {
+            if (r.ticket)
+                Qt.openUrlExternally(backend.server + "/api/enter?ticket=" + r.ticket + "&next=" + enc(path))
+            else
+                notice = r.error || "Could not open the browser"
+        })
+    }
+
+    // ---- text
+    function size(n) {
+        if (n < 1024)
+            return n + " B"
+        const u = ["KB", "MB", "GB"]
+        let i = -1
+        do {
+            n /= 1024
+            i++
+        } while (n >= 1024 && i < u.length - 1)
+        return n.toFixed(n < 10 ? 1 : 0) + " " + u[i]
+    }
+    function elapsed(ms) {
+        const s = Math.max(0, Math.round(ms / 1000))
+        return s < 60 ? s + "s" : Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s"
+    }
+    function time(t) { return Qt.formatTime(new Date(t), "HH:mm") }
+    function when(t) { return Qt.formatDateTime(new Date(t), "MMM d, HH:mm") }
+    function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s") }
+}

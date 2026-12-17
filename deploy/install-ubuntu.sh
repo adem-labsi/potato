@@ -95,7 +95,7 @@ write_env() {
 	cat > "$ENV_FILE" <<ENV
 # Agent Hub settings (read by the systemd unit). Restart after editing:
 #   systemctl --user restart $NAME
-# Password of the first account "admin" (used only while no users exist; manage users in the UI).
+# Password of the first account "admin" (used only while no users exist; manage users in the app).
 ADMIN_PASSWORD=$pw
 # Public URL of the hub: used for OAuth callbacks (OpenArt, Magnific) and secure cookies.
 ORIGIN=$origin
@@ -146,7 +146,7 @@ Volume=$DATA_ROOT/workspace:/workspace:Z
 Volume=$DATA_ROOT/shared:/shared:Z
 Volume=$DATA_ROOT/scratchpad:/scratchpad:Z
 Volume=$DATA_ROOT/users:/users:Z
-HealthCmd=node -e "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"
+HealthCmd=curl -fsS -o /dev/null --max-time 10 http://127.0.0.1:3000/api/health
 HealthInterval=60s
 
 [Service]
@@ -210,17 +210,17 @@ start() {
 			"$IMAGE" >/dev/null
 	fi
 	for _ in $(seq 1 30); do
-		curl -fs -o /dev/null "http://127.0.0.1:$PORT/login" && break
+		curl -fs -o /dev/null "http://127.0.0.1:$PORT/api/health" && break
 		sleep 2
 	done
-	curl -fs -o /dev/null "http://127.0.0.1:$PORT/login" || {
+	curl -fs -o /dev/null "http://127.0.0.1:$PORT/api/health" || {
 		if [ "$RUNTIME" = podman ]; then uctl status "$NAME.service" --no-pager | tail -20; else docker logs --tail 30 "$NAME"; fi
 		die "the hub did not come up; see: $0 logs"
 	}
 }
 
 summary() {
-	local url="http://localhost:$PORT (from this server; use: ssh -L $PORT:localhost:$PORT $USER@<server>)"
+	local url="http://localhost:$PORT (only on this server; from your computer, first run: ssh -L $PORT:localhost:$PORT $USER@<server>)"
 	[ -n "${DOMAIN:-}" ] && url="https://$DOMAIN"
 	echo
 	say "Agent Hub is running: $url"
@@ -230,7 +230,8 @@ summary() {
     Settings:  $ENV_FILE
     Logs:      $0 logs
     Update:    $0 update
-Next: sign in, open Chats → Claude Code → Connect → "Log in with Claude",
+Next: install the desktop app on your computer (README.md, "Desktop app"), enter the
+      address above as its server and sign in. Then open Chats → Claude Code → Connect → "Log in with Claude",
       test DeepSeek, log in to Freebuff (DeepSeek is its default), then connect
       OpenArt / Magnific under Apps → Online services. Create a project under Projects.
 TXT

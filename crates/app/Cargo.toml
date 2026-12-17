@@ -1,0 +1,20 @@
+[package]
+name = "agent-hub-app"
+description = "Agent Hub as a native desktop app (Qt Quick)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+cxx = "1"
+cxx-qt = "0.10"
+cxx-qt-lib = { version = "0.10", features = ["qt_full"] }
+libc = "0.2"
+lucide-icons = "1.94"
+pulldown-cmark = { version = "0.13", default-features = false }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[build-dependencies]
+cxx-qt-build = "0.10"
+qt-build-utils = "0.10"

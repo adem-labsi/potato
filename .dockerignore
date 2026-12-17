@@ -1,27 +1,13 @@
-# Build context for docker AND podman (podman reads .dockerignore too).
-# Patterns match from the project root only.
+# Build context for docker AND podman (podman reads .dockerignore too): only what the image is built from.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/hubd
+!crates/tools
+!crates/app/Cargo.toml
+!artcraft/releases.txt
+!scripts/apt-install.sh
+!skills
 
-# runtime data and local settings: never part of the image (and they grow)
-users
-shared
-scratchpad
-workspace
-.data
-.hub.env
 **/*.part-*
-agent-hub.tar.gz
-
-# local build output and tooling
-node_modules
-.svelte-kit
-build
-.git
-.claude
-.vscode
-
-# docs and deployment scripts aren't needed to build the image
-*.md
-# ...but the shared skills are markdown and must be in the image
-!skills/**/*.md
-deploy
-design-system
+**/__pycache__

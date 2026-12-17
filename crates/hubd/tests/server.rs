@@ -1,0 +1,410 @@
+//! Starts the real server on a temporary data folder, with fake agent CLIs on PATH, and uses it over HTTP.
+use reqwest::{Client, Method, Response};
+use serde_json::{json, Value};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const CLAUDE: &str = r##"#!/bin/sh
+if [ "$2" = login ]; then
+  echo "Open https://claude.example/oauth?x=1 and paste the code"; read code; echo "$code" > "$HOME/code"; exit 0
+fi
+if [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"test"}'; exit 0; fi
+for last; do :; done
+printf '%s\n' "$@" > "$AGENT_HUB_SCRATCHPAD/args"
+echo "$AGENT_HUB_TOKEN" > "$AGENT_HUB_SCRATCHPAD/token"
+echo "${HUB_SECRET:-none}" > "$AGENT_HUB_SCRATCHPAD/secret"
+say() { echo "{\"type\":\"assistant\",\"session_id\":\"s1\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"$1\"}]}}"; }
+case "$last" in
+slow*)
+  say "working on it"
+  sh -c 'trap "" TERM; echo $$ > "$AGENT_HUB_SCRATCHPAD/stubborn"; while :; do sleep 0.2; done' &
+  wait; sleep 60;;
+hold*)
+  say "holding"
+  while [ ! -e "$AGENT_HUB_SCRATCHPAD/release" ]; do sleep 0.1; done
+  echo '{"type":"result","result":"ok"}';;
+limit*) echo '{"type":"result","is_error":true,"result":"Claude AI usage limit reached|4102444800"}'; exit 1;;
+*)
+  echo made > out.txt
+  echo '{"type":"assistant","session_id":"s1","message":{"content":[{"type":"thinking","thinking":"hmm"}]}}'
+  say "Hi 😀"
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls -la"}}]}}'
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"a.txt"}]}}'
+  say "Done."
+  echo '{"type":"result","result":"Done."}';;
+esac
+"##;
+const OPENCODE: &str = r##"#!/bin/sh
+case "$*" in *--help*) echo "  --standalone"; exit 0;; esac
+echo '{"type":"text","sessionID":"o1","part":{"text":"opencode here"}}'
+"##;
+const FREEBUFF: &str = r##"#!/bin/sh
+if [ "$1" = --version ]; then echo 0.0.1; exit 0; fi
+echo "Enter a coding task"
+head -c 12 > /dev/null
+d="$MANICODE_CONFIG_DIR/projects/$(basename "$PWD")/chats/2026-01-01"; mkdir -p "$d"
+echo '[{"variant":"user","content":"q"},{"variant":"ai","isComplete":true,"blocks":[{"type":"tool","toolCallId":"f1","toolName":"read_files","input":{"paths":["a"]},"output":"x"},{"type":"text","content":"freebuff here"}]}]' > "$d/chat-messages.json"
+sleep 60
+"##;
+
+struct Server {
+    child: Child,
+    dir: PathBuf,
+    url: String,
+}
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn start() -> Server {
+    let dir = std::env::temp_dir().join(format!("hubd-test-{}", uuid::Uuid::new_v4()));
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    for (name, body) in [("claude", CLAUDE), ("opencode", OPENCODE), ("freebuff", FREEBUFF), ("blender-mcp", "#!/bin/sh\n")] {
+        fs::write(bin.join(name), body).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fs::create_dir_all(dir.join("manicode")).unwrap();
+    fs::write(dir.join("manicode/credentials.json"), "{}").unwrap();
+    fs::create_dir_all(dir.join("skills/tenex-collage-edit")).unwrap();
+    fs::write(dir.join("skills/tenex-collage-edit/SKILL.md"), "x").unwrap();
+    let web = dir.join("artcraft/web/photocraft");
+    fs::create_dir_all(web.join("snippets")).unwrap();
+    fs::write(web.join("index.html"), "<title>p</title>").unwrap();
+    fs::write(web.join("snippets/a.js"), "1").unwrap();
+    let port = (4700..4800).find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()).expect("a free port");
+    let child = Command::new(env!("CARGO_BIN_EXE_hubd"))
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", dir.join("home"))
+        .env("DATA_DIR", dir.join("data"))
+        .env("USERS_DIR", dir.join("users"))
+        .env("MANICODE_CONFIG_DIR", dir.join("manicode"))
+        .env("ARTCRAFT_DIR", dir.join("artcraft"))
+        .env("SKILLS_DIR", dir.join("skills"))
+        .env("HUB_SECRET", "test-secret")
+        .env("ADMIN_PASSWORD", "admin-pw")
+        .env("HOST", "127.0.0.1")
+        .env("PORT", port.to_string())
+        .current_dir(&dir)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    Server { child, url: format!("http://127.0.0.1:{port}"), dir }
+}
+
+/// One signed-in (or signed-out) client.
+#[derive(Clone)]
+struct Session {
+    http: Client,
+    url: String,
+    cookie: String,
+}
+impl Session {
+    async fn req(&self, m: Method, path: &str, body: Option<Value>) -> Response {
+        let r = self.http.request(m, format!("{}{path}", self.url)).header("cookie", &self.cookie);
+        let r = if let Some(b) = body { r.json(&b) } else { r };
+        r.send().await.unwrap()
+    }
+    async fn get(&self, path: &str) -> Response {
+        self.req(Method::GET, path, None).await
+    }
+    async fn post(&self, path: &str, body: Value) -> (u16, Value) {
+        let r = self.req(Method::POST, path, Some(body)).await;
+        (r.status().as_u16(), r.json().await.unwrap())
+    }
+    async fn act(&self, body: Value) -> Value {
+        let what = body.to_string();
+        let (s, v) = self.post("/api/action", body).await;
+        assert_eq!(s, 200, "{what} → {v}");
+        v
+    }
+    async fn login(&self, user: &str, pw: &str) -> Session {
+        let r = self.req(Method::POST, "/api/login", Some(json!({ "username": user, "password": pw }))).await;
+        assert_eq!(r.status(), 200);
+        Session { cookie: cookie(&r), ..self.clone() }
+    }
+    async fn messages(&self, agent: &str) -> Vec<Value> {
+        let v: Value = self.get("/api/state").await.json().await.unwrap();
+        v["state"]["agents"][agent]["messages"].as_array().unwrap().clone()
+    }
+    /// The agent's last message once it is finished.
+    async fn answer(&self, agent: &str) -> Value {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(m) = self.messages(agent).await.last().filter(|m| m["pending"] == false && m["role"] != "user") {
+                return m.clone();
+            }
+            assert!(Instant::now() < until, "{agent} did not answer");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+fn cookie(r: &Response) -> String {
+    let c = r.headers()["set-cookie"].to_str().unwrap();
+    assert!(c.contains("HttpOnly") && c.contains("SameSite=Lax") && !c.contains("Secure"), "{c}");
+    c.split(';').next().unwrap().into()
+}
+async fn wait_file(p: &Path) -> String {
+    for _ in 0..200 {
+        if let Some(s) = fs::read_to_string(p).ok().filter(|s| !s.is_empty()) {
+            return s.trim().into();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{} was not written", p.display());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_whole_server() {
+    let srv = start();
+    let http = Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let anon = Session { http: http.clone(), url: srv.url.clone(), cookie: String::new() };
+    for i in 0.. {
+        if http.get(format!("{}/api/health", srv.url)).send().await.is_ok_and(|r| r.status() == 200) {
+            break;
+        }
+        assert!(i < 100, "the server did not start");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // ---- signed out, wrong password, foreign origin
+    for p in ["/", "/api/state", "/api/events", "/api/files", "/artcraft/photocraft/", "/nope"] {
+        assert_eq!(anon.get(p).await.status(), 401, "{p}");
+    }
+    assert_eq!(anon.post("/api/action", json!({"action":"agents"})).await.0, 401);
+    let t = Instant::now();
+    assert_eq!(anon.post("/api/login", json!({"username":"admin","password":"no"})).await.0, 401);
+    assert!(t.elapsed() >= Duration::from_millis(800));
+    let admin = anon.login("ADMIN", "admin-pw").await;
+    let r = http.post(format!("{}/api/action", srv.url)).header("cookie", &admin.cookie).header("origin", "http://evil.example").body("{}");
+    assert_eq!(r.send().await.unwrap().status(), 403);
+
+    // ---- nothing works before a project is selected
+    let v: Value = admin.get("/api/state").await.json().await.unwrap();
+    assert_eq!(v["state"]["activeProjectId"], Value::Null);
+    assert_eq!(v["state"]["me"], json!({"username":"admin","role":"admin"}));
+    assert_eq!(v["state"]["skills"], json!(["tenex-collage-edit"]));
+    assert_eq!(v["apps"].as_array().unwrap().len(), 12);
+    assert_eq!(admin.post("/api/action", json!({"action":"send","text":"x"})).await.0, 409);
+    assert_eq!(admin.get("/api/files").await.status(), 400);
+    assert_eq!(admin.get("/artcraft/photocraft/").await.status(), 403);
+
+    let p = admin.act(json!({"action":"projectCreate","name":"My Café","description":"d"})).await;
+    let pid = p["project"]["id"].as_str().unwrap().to_string();
+    assert_eq!((p["project"]["slug"].as_str(), p["state"]["activeProjectId"].as_str()), (Some("my-cafe"), Some(pid.as_str())));
+    let home = srv.dir.join("users/admin/projects/my-cafe");
+    assert!(home.join(".git").exists() && home.join(".agent-hub/connection.json").exists());
+    assert!(home.join(".claude/skills/tenex-collage-edit").is_symlink());
+    let st = admin.act(json!({"action":"projectStatus","id":pid})).await;
+    assert_eq!((st["status"]["branch"].as_str(), st["status"]["clean"].as_bool()), (Some("main"), Some(true)));
+    assert_eq!(admin.act(json!({"action":"projectLog","id":pid})).await["commits"][0]["subject"], "Initial commit");
+
+    // ---- agents
+    assert_eq!(admin.post("/api/action", json!({"action":"send","text":"x"})).await.0, 409);
+    for id in ["claude", "deepseek", "freebuff"] {
+        let r = admin.act(json!({"action":"connect","id":id})).await;
+        assert_eq!(r["ok"], true, "{id}: {r}");
+    }
+    let r = admin.act(json!({"action":"claudeLogin"})).await;
+    assert_eq!(r["url"], "https://claude.example/oauth?x=1");
+    let r = admin.act(json!({"action":"claudeLoginCode","code":" abc "})).await;
+    assert_eq!((r["ok"].as_bool(), r["info"].as_str()), (Some(true), Some("Logged in (test)")));
+    assert_eq!(fs::read_to_string(srv.dir.join("home/code")).unwrap(), "abc\n");
+    assert_eq!(admin.post("/api/action", json!({"action":"claudeLoginCode","code":"x"})).await.0, 400);
+    admin.act(json!({"action":"enable","id":"claude","enabled":true})).await;
+
+    // ---- a turn, followed live
+    let mut sse = admin.get("/api/events").await;
+    let sent = admin.act(json!({"action":"send","text":"hello","projectId":pid})).await;
+    assert_eq!(sent["agentId"], "claude");
+    let m = admin.answer("claude").await;
+    assert_eq!((m["role"].as_str(), m["text"].as_str()), (Some("assistant"), Some("Hi 😀\n\nDone.")));
+    let s = &m["steps"];
+    assert_eq!((s[0]["kind"].as_str(), s[0]["input"].as_str(), s[0]["offset"].as_u64()), (Some("thought"), Some("hmm"), Some(0)));
+    // offsets count UTF-16 units: "Hi 😀" is 5
+    assert_eq!((s[1]["label"].as_str(), s[1]["output"].as_str(), s[1]["offset"].as_u64()), (Some("Running a command"), Some("a.txt"), Some(5)));
+    assert!(m["files"].as_array().unwrap().iter().any(|f| f["path"] == "projects/my-cafe/out.txt"));
+    let (mut live, mut text, mut steps) = (String::new(), String::new(), 0);
+    let mut last = Value::Null;
+    while last["state"]["agents"]["claude"]["messages"][1]["pending"] != false {
+        let c = tokio::time::timeout(Duration::from_secs(10), sse.chunk()).await.expect("live update").unwrap().unwrap();
+        live += std::str::from_utf8(&c).unwrap();
+        while let Some(i) = live.find("\n\n") {
+            let ev: Value = live[..i].strip_prefix("data: ").map(|d| serde_json::from_str(d).unwrap()).unwrap_or_default();
+            live.drain(..i + 2);
+            match ev["type"].as_str() {
+                // a state replaces everything; what comes after it is added
+                Some("state") => {
+                    text = ev["state"]["agents"]["claude"]["messages"][1]["text"].as_str().unwrap_or("").into();
+                    last = ev;
+                }
+                Some("delta") => text += ev["text"].as_str().unwrap(),
+                Some("step") => steps += 1,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(text, "Hi 😀\n\nDone.");
+    assert!(steps >= 3, "{steps} live steps");
+    drop(sse);
+    let scratch = srv.dir.join("data/scratchpad/admin/projects/my-cafe/claude");
+    let args = fs::read_to_string(scratch.join("args")).unwrap();
+    assert!(args.contains("--append-system-prompt") && args.contains("Project sandbox: \"My Café\"") && args.ends_with("--\nhello\n"));
+    assert_eq!(fs::read_to_string(scratch.join("secret")).unwrap().trim(), "none");
+    let mcp = srv.dir.join(format!("data/mcp/admin-{pid}-claude.claude.json"));
+    let blender = fs::read_to_string(&mcp).unwrap();
+    let blender: Value = serde_json::from_str(&blender).unwrap();
+    let blender = &blender["mcpServers"]["blender"];
+    assert!(blender["command"].as_str().unwrap().ends_with("/blender-mcp") && blender["args"] == json!([]));
+    assert_eq!(blender["env"]["BLENDER_MCP_ROOTS"], home.to_str().unwrap());
+    assert_eq!(fs::metadata(&mcp).unwrap().permissions().mode() & 0o777, 0o600);
+
+    // ---- stop ends the CLI and what it started, even when that ignores SIGTERM
+    admin.act(json!({"action":"send","text":"slow please"})).await;
+    let pid2 = wait_file(&scratch.join("stubborn")).await;
+    assert_eq!(admin.post("/api/action", json!({"action":"send","text":"again"})).await.0, 409);
+    admin.act(json!({"action":"stop","id":"claude"})).await;
+    let m = admin.answer("claude").await;
+    assert_eq!((m["text"].as_str(), m["note"].as_str()), (Some("working on it"), Some("Stopped by you.")));
+    let proc_dir = PathBuf::from(format!("/proc/{pid2}"));
+    for _ in 0..40 {
+        let gone = fs::read_to_string(proc_dir.join("stat")).map_or(true, |s| s.contains(") Z "));
+        if gone { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(fs::read_to_string(proc_dir.join("stat")).map_or(true, |s| s.contains(") Z ")), "the child survived Stop");
+    assert!(fs::read_to_string(scratch.join("args")).unwrap().contains("--resume\ns1"));
+
+    // ---- relay: a running agent hands work to another with its own token
+    for id in ["deepseek", "freebuff"] {
+        admin.act(json!({"action":"enable","id":id,"enabled":true})).await;
+    }
+    let _ = fs::remove_file(scratch.join("token"));
+    admin.act(json!({"action":"send","text":"hold on"})).await;
+    let token = wait_file(&scratch.join("token")).await;
+    let call = |b: Value| {
+        let r = http.post(format!("{}/api/action", srv.url)).header("x-agent-hub-token", &token).json(&b);
+        async move {
+            let r = r.send().await.unwrap();
+            (r.status().as_u16(), r.json::<Value>().await.unwrap())
+        }
+    };
+    let (_, l) = call(json!({"action":"agents"})).await;
+    assert_eq!((l["agents"][0]["busy"].as_bool(), l["agents"][1]["available"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(call(json!({"action":"send","text":"x"})).await.0, 401);
+    assert_eq!(call(json!({"action":"relay","to":"claude","text":"x"})).await.0, 400);
+    for (to, said) in [("deepseek", "opencode here"), ("freebuff", "freebuff here")] {
+        let (c, j) = call(json!({"action":"relay","to":to,"text":"your part"})).await;
+        assert_eq!(c, 200, "{j}");
+        let until = Instant::now() + Duration::from_secs(20);
+        let r = loop {
+            let (_, r) = call(json!({"action":"relayResult","job":j["job"]})).await;
+            if r["done"] == true { break r; }
+            assert!(Instant::now() < until, "{to} never finished");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert_eq!(r["reply"], said, "{r}");
+        assert_eq!(admin.messages(to).await[0]["from"], "Claude Code");
+    }
+    assert_eq!(call(json!({"action":"ask","question":"Which?","options":["A","B"]})).await.0, 200);
+    fs::write(scratch.join("release"), "").unwrap();
+    let m = admin.answer("claude").await;
+    assert_eq!(m["questions"][0]["options"][1]["label"], "B");
+    assert_eq!(call(json!({"action":"agents"})).await.0, 401, "the token ends with the run");
+    admin.act(json!({"action":"answer","id":"claude","messageId":m["id"],"answers":["B"]})).await;
+    admin.answer("claude").await;
+    let all = admin.messages("claude").await;
+    assert_eq!(all[all.len() - 2]["text"], "Which?\n→ B");
+
+    // ---- a limit hands the message to the next agent
+    admin.act(json!({"action":"send","text":"limit"})).await;
+    let m = admin.answer("deepseek").await;
+    assert_eq!(m["text"], "opencode here");
+    let m = admin.answer("claude").await;
+    assert_eq!(m["role"], "system");
+    assert!(m["text"].as_str().unwrap().contains("Handing off to OpenCode"), "{m}");
+    admin.act(json!({"action":"clearLimit","id":"claude"})).await;
+
+    // ---- files
+    let raw = "/api/files/raw?path=projects/my-cafe/sub/v.mp4";
+    let put = |s: &Session, path: &str, body: &'static str| {
+        s.http.put(format!("{}{path}", s.url)).header("cookie", &s.cookie).body(body).send()
+    };
+    assert_eq!(put(&admin, raw, "0123456789").await.unwrap().json::<Value>().await.unwrap(), json!({"ok":true,"size":10}));
+    assert_eq!(fs::read_dir(home.join("sub")).unwrap().count(), 1, "no .part file is left");
+    let r = admin.http.get(format!("{}{raw}", srv.url)).header("cookie", &admin.cookie).header("range", "bytes=2-4").send().await.unwrap();
+    assert_eq!((r.status().as_u16(), r.headers()["content-range"].to_str().unwrap()), (206, "bytes 2-4/10"));
+    assert!(r.headers()["content-security-policy"].to_str().unwrap().contains("sandbox"));
+    assert_eq!(r.text().await.unwrap(), "234");
+    assert_eq!(admin.get(raw).await.text().await.unwrap(), "0123456789");
+    let l: Value = admin.get("/api/files?path=projects/my-cafe").await.json().await.unwrap();
+    assert_eq!((l["base"].as_str(), l["entries"][0]["dir"].as_bool()), (Some("/users/admin"), Some(true)));
+    let f: Value = admin.get("/api/files?find=mp4").await.json().await.unwrap();
+    assert_eq!(f["files"][0]["path"], "projects/my-cafe/sub/v.mp4");
+    for bad in ["/api/files/raw?path=../../data/users.json", "/api/files/raw?path=projects/other/x", "/api/files/raw?path=/etc/passwd"] {
+        assert_eq!(admin.get(bad).await.status(), 400, "{bad}");
+        assert_eq!(put(&admin, bad, "x").await.unwrap().status(), 400, "{bad}");
+    }
+    assert_eq!(admin.get("/api/files?root=users").await.status(), 403);
+
+    // ---- apps
+    assert_eq!(admin.get("/artcraft/photocraft").await.headers()["location"], "/artcraft/photocraft/");
+    assert_eq!(admin.get("/artcraft/photocraft/").await.headers()["cache-control"], "no-cache");
+    assert_eq!(admin.get("/artcraft/photocraft/app/snippets/a.js").await.text().await.unwrap(), "1");
+    assert_eq!(admin.get("/artcraft/photocraft/..%2f..%2fx").await.status(), 400);
+
+    // ---- accounts
+    let (c, r) = admin.post("/api/users", json!({"op":"create","username":"Sam","password":"pass1","role":"user"})).await;
+    assert_eq!((c, r["ok"].as_str()), (200, Some("Created sam.")));
+    let sam = anon.login("sam", "pass1").await;
+    assert_eq!(sam.post("/api/action", json!({"action":"model","id":"claude","model":"x"})).await.0, 403);
+    assert_eq!(sam.get("/api/users").await.status(), 403);
+    assert_eq!(sam.post("/api/action", json!({"action":"projectSetActive","id":pid})).await.0, 400, "another user's project");
+    assert_eq!(put(&sam, &format!("{raw}&project={pid}"), "x").await.unwrap().status(), 400);
+    let r = sam.req(Method::POST, "/api/account/password", Some(json!({"current":"pass1","next":"pass2","confirm":"pass2"}))).await;
+    let sam2 = Session { cookie: cookie(&r), ..sam.clone() };
+    assert_eq!((sam.get("/api/state").await.status().as_u16(), sam2.get("/api/state").await.status().as_u16()), (401, 200));
+    let (_, t) = sam2.post("/api/ticket", json!({})).await;
+    let link = format!("/api/enter?ticket={}&next=//evil.example", t["ticket"].as_str().unwrap());
+    let r = anon.get(&link).await;
+    assert_eq!((r.status().as_u16(), r.headers()["location"].to_str().unwrap()), (302, "/"));
+    assert_eq!(Session { cookie: cookie(&r), ..anon.clone() }.get("/api/state").await.status(), 200);
+    assert_eq!(anon.get(&link).await.status(), 401, "tickets work once");
+    let u: Value = admin.get("/api/users").await.json().await.unwrap();
+    assert_eq!((u["users"][0]["username"].as_str(), u["users"][1]["messages"].as_u64()), (Some("admin"), Some(0)));
+    assert_eq!(admin.post("/api/users", json!({"op":"delete","username":"admin"})).await.0, 400);
+    assert_eq!(admin.post("/api/users", json!({"op":"delete","username":"sam"})).await.0, 200);
+    assert_eq!(sam2.get("/api/state").await.status(), 401);
+
+    // ---- saved on disk in the known layout
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let data = srv.dir.join("data");
+    let read = |f: &str| serde_json::from_str::<Value>(&fs::read_to_string(data.join(f)).unwrap()).unwrap();
+    assert_eq!(read("state.json")["agents"]["claude"]["enabled"], true);
+    assert_eq!(read("chats/admin.json")[format!("{pid}/claude")]["sessionId"], "s1");
+    assert_eq!(fs::metadata(data.join("users.json")).unwrap().permissions().mode() & 0o777, 0o600);
+
+    // ---- deleting a project takes its chats, configs and files along
+    admin.act(json!({"action":"projectDelete","id":pid})).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(!home.exists() && !mcp.exists() && !scratch.exists());
+    assert_eq!(read("chats/admin.json"), json!({}));
+    unsafe { libc::kill(srv.child.id() as i32, libc::SIGTERM) };
+    let mut srv = srv;
+    for _ in 0..40 {
+        if let Some(s) = srv.child.try_wait().unwrap() {
+            assert!(s.success());
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the server did not stop on SIGTERM");
+}

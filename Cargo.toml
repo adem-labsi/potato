@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/hubd", "crates/tools", "crates/app"]
+# the container builds only the server and its tools; the desktop app needs Qt
+default-members = ["crates/hubd", "crates/tools"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[profile.release]
+lto = "thin"
+strip = true
