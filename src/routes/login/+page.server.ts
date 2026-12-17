@@ -1,6 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { COOKIE, SESSION_DAYS, newSession } from '#lib/server/auth.ts';
 import { authenticate, markLogin } from '#lib/server/users.ts';
+import { setActiveProject } from '#lib/server/projects.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 const safeNext = (n: string | null) => (n && n.startsWith('/') && !n.startsWith('//') ? n : '/');
@@ -26,6 +27,8 @@ export const actions: Actions = {
 			secure: url.protocol === 'https:',
 			maxAge: SESSION_DAYS * 86_400
 		});
-		redirect(303, safeNext(url.searchParams.get('next')));
+		// every sign-in starts by selecting or creating a project
+		setActiveProject(user.username, null);
+		redirect(303, '/projects');
 	}
 };

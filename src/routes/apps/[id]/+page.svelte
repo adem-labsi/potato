@@ -19,7 +19,11 @@
 	/** file currently open: root ('me' = private folder, 'shared') + path inside it */
 	let current: string | null = $state(null);
 	let curRoot: 'me' | 'shared' = $state('me');
-	const label = (root: string, p: string) => `${root === 'shared' ? '/shared' : '~'}/${p}`;
+	/** this page is remounted per project, so the folder is fixed while it's open */
+	const folder = hub.projectPath;
+	const projectId = hub.state.activeProjectId ?? '';
+	const inProject = (p: string) => (folder && p.startsWith(`${folder}/`) ? p.slice(folder.length + 1) : p);
+	const label = (root: string, p: string) => (root === 'shared' ? `/shared/${p}` : inProject(p));
 	let status: { text: string; tone: 'ok' | 'err' | 'info' } | null = $state(null);
 	let fileOptions: SelectOption[] = $state([]);
 	let pick = $state('');
@@ -31,22 +35,14 @@
 
 	async function loadFiles() {
 		if (!app?.opens.length) return;
-		const lists = await Promise.all(
-			(['me', 'shared'] as const).map((root) =>
-				fetch(`/api/files?root=${root}&find=${app!.opens.join(',')}`)
-					.then((x) => x.json())
-					.then((r) => (r.files ?? []).map((f: { path: string; mtime: number }) => ({ ...f, root })))
-					.catch(() => [])
-			)
-		);
-		fileOptions = lists
-			.flat()
-			.sort((a, b) => b.mtime - a.mtime)
-			.map((f) => ({
-				value: `${f.root}:${f.path}`,
-				label: baseOf(f.path),
-				hint: f.root === 'shared' ? `/shared/${dirOf(f.path)}` : `My files/${dirOf(f.path)}`
-			}));
+		const r = await fetch(`/api/files?root=me&find=${app.opens.join(',')}`)
+			.then((x) => x.json())
+			.catch(() => ({}));
+		fileOptions = (r.files ?? []).map((f: { path: string }) => ({
+			value: `me:${f.path}`,
+			label: baseOf(f.path),
+			hint: dirOf(inProject(f.path))
+		}));
 	}
 
 	function flash(text: string, tone: 'ok' | 'err' | 'info' = 'ok') {
@@ -81,9 +77,9 @@
 
 	async function save(name: string, saveAs: boolean, bytes: ArrayBuffer) {
 		// Save over the open file; Save As / exports land next to it under their own name.
-		const target = !saveAs && current && baseOf(current) === name ? current : (current && dirOf(current) ? `${dirOf(current)}/` : '') + name;
-		flash(`Saving ${target}…`, 'info');
-		const res = await fetch(`/api/files/raw?root=${curRoot}&path=${encodeURIComponent(target)}`, { method: 'PUT', body: bytes }).catch(() => null);
+		const target = !saveAs && current && baseOf(current) === name ? current : (current ? (dirOf(current) ? `${dirOf(current)}/` : '') : folder ? `${folder}/` : '') + name;
+		flash(`Saving ${label(curRoot, target)}…`, 'info');
+		const res = await fetch(`/api/files/raw?root=${curRoot}&project=${projectId}&path=${encodeURIComponent(target)}`, { method: 'PUT', body: bytes }).catch(() => null);
 		if (!res?.ok) return flash(`Saving ${label(curRoot, target)} failed`, 'err');
 		if (saveAs || !current) current = target;
 		if (target === current) dirty = false;
@@ -200,16 +196,23 @@
 		else if (kind === 'failed') failed = String(d.error ?? 'The app could not start.');
 	}
 
+	$effect(() => {
+		hub.dirty = dirty;
+	});
 	onMount(() => {
 		loadFiles();
 		const guard = (e: BeforeUnloadEvent) => {
 			if (dirty) e.preventDefault();
 		};
 		addEventListener('beforeunload', guard);
-		return () => removeEventListener('beforeunload', guard);
+		return () => {
+			hub.dirty = false;
+			removeEventListener('beforeunload', guard);
+		};
 	});
 	beforeNavigate((nav) => {
-		if (dirty && nav.type !== 'leave' && !confirm(`${app?.name} has unsaved changes. Leave anyway?`)) nav.cancel();
+		// hub.dirty is cleared once the user agreed to drop the changes
+		if (dirty && hub.dirty && nav.type !== 'leave' && !confirm(`${app?.name} has unsaved changes. Leave anyway?`)) nav.cancel();
 	});
 	// refresh the file list when agents add files
 	$effect(() => {
@@ -239,7 +242,7 @@
 						<span class="path">{label(curRoot, current)}</span>
 						{#if dirty}<span class="dirty" title="Unsaved changes">●<span class="visually-hidden">Unsaved changes</span></span>{/if}
 					{:else}
-						<span class="muted">{ready ? 'New document · saves go to My files' : 'Starting…'}</span>
+						<span class="muted">{ready ? 'New document · saves go to this project' : 'Starting…'}</span>
 					{/if}
 				</span>
 				{#if app.opens.length}
@@ -257,7 +260,7 @@
 					<button class="btn ghost sm" title="Hand the file to {app.name} again" onclick={() => openFile(`${curRoot}:${current}`)}><Icon name="refresh" size={14} />Send again</button>
 				{/if}
 			{:else}
-				<span class="muted note">Saves from this app are stored in My files.</span>
+				<span class="muted note">Saves from this app are stored in this project.</span>
 			{/if}
 			<a class="btn ghost sm" href={src} target="_blank" rel="noopener"><Icon name="external" size={14} />New tab</a>
 		</header>

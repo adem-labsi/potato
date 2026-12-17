@@ -4,6 +4,7 @@
 //   agent-hub send <agent-id> "message"              ask and wait for the reply
 //   agent-hub send --no-wait <agent-id> "message"    hand off a part; prints a job id
 //   agent-hub wait <job-id> [<job-id> …]             collect the replies of handed-off parts
+//   agent-hub ask "question" [--option "choice: meaning"]… [--multi]   show the user a question form
 // The message can also come from stdin.
 const URL_ = process.env.AGENT_HUB_URL || 'http://127.0.0.1:3000';
 const self = process.env.AGENT_HUB_SELF || '';
@@ -61,6 +62,22 @@ try {
 			if (!r.ok) throw new Error(r.text);
 			console.log(r.text);
 		}
+	} else if (cmd === 'ask') {
+		const options = [];
+		const words = [];
+		let multi = false;
+		while (args.length) {
+			const a = args.shift();
+			if (a === '--multi') multi = true;
+			else if (a === '--option' || a === '-o') {
+				const [, label, description] = String(args.shift() ?? '').match(/^(.*?)(?:: +(.*))?$/s);
+				if (label) options.push({ label, description });
+			} else words.push(a);
+		}
+		const question = (words.join(' ') || (await readStdin())).trim();
+		if (!question) throw new Error('usage: agent-hub ask "question" [--option "choice: meaning"]… [--multi]');
+		await call({ action: 'ask', question, options, multi });
+		console.log('The question is shown in the chat. End your turn now without guessing the answer: it arrives as the next message.');
 	} else if (cmd === 'wait') {
 		if (!args.length) throw new Error('usage: agent-hub wait <job-id> [<job-id> …]');
 		const results = await Promise.all(args.map(waitJob));
@@ -68,7 +85,7 @@ try {
 		if (results.some((r) => !r.ok)) process.exitCode = 2;
 	} else {
 		console.log(
-			'usage:\n  agent-hub list\n  agent-hub send [--no-wait] <agent-id> "message"\n  agent-hub wait <job-id> [<job-id> …]'
+			'usage:\n  agent-hub list\n  agent-hub send [--no-wait] <agent-id> "message"\n  agent-hub wait <job-id> [<job-id> …]\n  agent-hub ask "question" [--option "choice: meaning"]… [--multi]'
 		);
 		process.exit(cmd ? 1 : 0);
 	}

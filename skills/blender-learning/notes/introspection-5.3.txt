@@ -1,0 +1,72 @@
+Traceback (most recent call last):
+TypeError: bpy_struct: item.attr = val: enum "FFMPEG" not found in ('AVIF', 'JPEG', 'OPEN_EXR', 'PNG', 'WEBP', 'BMP', 'CINEON', 'DPX', 'IRIS', 'JPEG2000', 'HDR', 'TARGA', 'TARGA_RAW', 'TIFF')
+## engine ok: CYCLES
+## engine ok: BLENDER_EEVEE
+## engine bad: BLENDER_EEVEE_NEXT: bpy_struct: item.attr = val: enum "BLENDER_EEVEE_NEXT" not found in ('BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES')
+## engine ok: BLENDER_WORKBENCH
+## Scene comp props: ['compositor_effects', 'compositing_node_group', 'use_nodes']
+## comp node types: ['CompositorNode', 'CompositorNodeAlphaOver', 'CompositorNodeAntiAliasing', 'CompositorNodeBilateralblur', 'CompositorNodeBlankImage', 'CompositorNodeBlur', 'CompositorNodeBokehBlur', 'CompositorNodeBokehImage', 'CompositorNodeBoxMask', 'CompositorNodeBrightContrast', 'CompositorNodeChannelMatte', 'CompositorNodeChromaMatte', 'CompositorNodeColorBalance', 'CompositorNodeColorCorrection', 'CompositorNodeColorMatte', 'CompositorNodeColorSpill', 'CompositorNodeCombineColor', 'CompositorNodeConvertColorSpace', 'CompositorNodeConvertToDisplay', 'CompositorNodeConvolve', 'CompositorNodeCornerPin', 'CompositorNodeCrop', 'CompositorNodeCryptomatte', 'CompositorNodeCryptomatteV2', 'CompositorNodeCurveRGB', 'CompositorNodeCustomGroup', 'CompositorNodeDBlur', 'CompositorNodeDefocus', 'CompositorNodeDenoise', 'CompositorNodeDespeckle', 'CompositorNodeDiffMatte', 'CompositorNodeDilateErode', 'CompositorNodeDisplace', 'CompositorNodeDistanceMatte', 'CompositorNodeDoubleEdgeMask', 'CompositorNodeEllipseMask', 'CompositorNodeExposure', 'CompositorNodeFilter', 'CompositorNodeFlip', 'CompositorNodeGamma', 'CompositorNodeGlare', 'CompositorNodeGroup', 'CompositorNodeHueCorrect', 'CompositorNodeHueSat', 'CompositorNodeIDMask', 'CompositorNodeImage', 'CompositorNodeImageCoordinates', 'CompositorNodeImageInfo', 'CompositorNodeInpaint', 'CompositorNodeInvert', 'CompositorNodeKeying', 'CompositorNodeKeyingScreen', 'CompositorNodeKuwahara', 'CompositorNodeLensdist', 'CompositorNodeLevels', 'CompositorNodeLumaMatte', 'CompositorNodeMapUV', 'CompositorNodeMask', 'CompositorNodeMaskToSDF', 'CompositorNodeMovieClip', 'CompositorNodeMovieDistortion', 'CompositorNodeNormal', 'CompositorNodeNormalize', 'CompositorNodeOutputFile', 'CompositorNodePixelate', 'CompositorNodePlaneTrackDeform', 'CompositorNodePosterize', 'CompositorNodePremulKey', 'CompositorNodeRGB', 'CompositorNodeRGBToBW', 'CompositorNodeRLayers', 'CompositorNodeRelativeToPixel', 'CompositorNodeRotate', 'CompositorNodeScale', 'CompositorNodeSceneTime', 'CompositorNodeSeparateColor', 'CompositorNodeSequencerStripInfo', 'CompositorNodeSetAlpha', 'CompositorNodeSplit', 'CompositorNodeStabilize']
+## comp tree interface: True
+## gn interface new_socket: True
+## GeometryNodeDistributePointsOnFaces: IN ['Mesh', 'Selection', 'Distance Min', 'Density Max', 'Density', 'Density Factor', 'Seed'] OUT ['Points', 'Normal', 'Rotation']
+## GeometryNodeInstanceOnPoints: IN ['Points', 'Selection', 'Instance', 'Pick Instance', 'Instance Index', 'Rotation', 'Scale'] OUT ['Instances']
+## MISSING: GeometryNodeRandomValue
+## GeometryNodeSetPosition: IN ['Geometry', 'Selection', 'Position', 'Offset'] OUT ['Geometry']
+## GeometryNodeMeshGrid: IN ['Size X', 'Size Y', 'Vertices X', 'Vertices Y'] OUT ['Mesh', 'UV Map']
+## GeometryNodeRealizeInstances: IN ['Geometry', 'Selection', 'Realize All', 'Depth', 'Preserve Normals'] OUT ['Geometry']
+## FunctionNodeRandomValue: IN ['Min', 'Max', 'ID', 'Seed'] OUT ['Value']
+## ShaderNodeMath: IN ['Value', 'Value', 'Value'] OUT ['Value']
+## ShaderNodeVectorMath: IN ['Vector', 'Vector', 'Vector', 'Scale'] OUT ['Vector', 'Value']
+## ShaderNodeTexNoise: IN ['Vector', 'W', 'Scale', 'Detail', 'Roughness', 'Lacunarity', 'Offset', 'Gain', 'Distortion'] OUT ['Factor', 'Color']
+## GeometryNodeInputPosition: IN [] OUT ['Position']
+## GeometryNodeRotateInstances: IN ['Instances', 'Selection', 'Rotation', 'Pivot Point', 'Local Space'] OUT ['Instances']
+## GeometryNodeScaleInstances: IN ['Instances', 'Selection', 'Scale', 'Center', 'Local Space'] OUT ['Instances']
+## FunctionNodeAlignRotationToVector: IN ['Rotation', 'Factor', 'Vector'] OUT ['Rotation']
+## GeometryNodeSetMaterial: IN ['Geometry', 'Selection', 'Material'] OUT ['Geometry']
+## GeometryNodeStringToCurves: IN ['String', 'Size', 'Font', 'Align X', 'Align Y', 'Pivot Point', 'Character Spacing', 'Word Spacing', 'Line Spacing', 'Overflow', 'Text Box Width', 'Text Box Height'] OUT ['Curve Instances', 'Remainder', 'Line', 'Word', 'Pivot Point']
+## GeometryNodeFillCurve: IN ['Curve', 'Group ID', 'Mode', 'Fill Rule'] OUT ['Mesh']
+## GeometryNodeMeshToPoints: IN ['Mesh', 'Selection', 'Position', 'Radius'] OUT ['Points']
+## GeometryNodeMeshIcoSphere: IN ['Radius', 'Subdivisions'] OUT ['Mesh', 'UV Map']
+## GeometryNodeMeshCube: IN ['Size', 'Vertices X', 'Vertices Y', 'Vertices Z'] OUT ['Mesh', 'UV Map']
+## mat.use_nodes exists: True
+## ShaderNodeTexNoise: IN ['Vector', 'W', 'Scale', 'Detail', 'Roughness', 'Lacunarity', 'Offset', 'Gain', 'Distortion'] OUT ['Factor', 'Color'] props ['texture_mapping', 'color_mapping', 'noise_dimensions', 'noise_type', 'normalize']
+## ShaderNodeTexVoronoi: IN ['Vector', 'W', 'Scale', 'Detail', 'Roughness', 'Lacunarity', 'Smoothness', 'Exponent', 'Randomness'] OUT ['Distance', 'Color', 'Position', 'W', 'Radius'] props ['texture_mapping', 'color_mapping', 'voronoi_dimensions', 'distance', 'feature', 'normalize']
+## ShaderNodeTexWave: IN ['Vector', 'Scale', 'Distortion', 'Detail', 'Detail Scale', 'Detail Roughness', 'Phase Offset'] OUT ['Color', 'Factor'] props ['texture_mapping', 'color_mapping', 'wave_type', 'bands_direction', 'rings_direction', 'wave_profile']
+## ShaderNodeBump: IN ['Strength', 'Distance', 'Filter Width', 'Height', 'Normal'] OUT ['Normal'] props ['invert']
+## ShaderNodeValToRGB: IN ['Factor'] OUT ['Color', 'Alpha'] props ['color_ramp']
+## ShaderNodeMix: IN ['Factor', 'Factor', 'A', 'B', 'A', 'B', 'A', 'B', 'A', 'B'] OUT ['Result', 'Result', 'Result', 'Result'] props ['data_type', 'factor_mode', 'blend_type', 'clamp_factor', 'clamp_result']
+## MISSING: ShaderNodeTexMusgrave
+## ShaderNodeTexCoord: IN [] OUT ['Generated', 'Normal', 'UV', 'Object', 'Camera', 'Window', 'Reflection'] props ['object', 'from_instancer']
+## ShaderNodeMapping: IN ['Vector', 'Location', 'Rotation', 'Scale'] OUT ['Vector'] props ['vector_type']
+## ShaderNodeAmbientOcclusion: IN ['Color', 'Distance', 'Normal'] OUT ['Color', 'AO'] props ['samples', 'inside', 'only_local']
+## ShaderNodeBevel: IN ['Radius', 'Normal'] OUT ['Normal'] props ['samples']
+## ShaderNodeTexGabor: IN ['Vector', 'Scale', 'Frequency', 'Anisotropy', 'Orientation', 'Orientation'] OUT ['Value', 'Phase', 'Intensity'] props ['texture_mapping', 'color_mapping', 'gabor_type']
+## action attrs: ['layers', 'slots']
+## action.fcurves ERR: 'Action' object has no attribute 'fcurves'
+## anim_utils: ['ActionChannelbag', 'AutoKeying', 'BakeOptions', 'FCurveKey', 'Iterable', 'KeyframesCo', 'ListKeyframes', 'Mapping', 'PoseBone', 'Sequence', 'action_ensure_channelbag_for_slot', 'action_get_channelbag_for_slot', 'action_get_first_suitable_slot', 'animdata_get_channelbag_for_assigned_slot', 'bake_action', 'bake_action_iter', 'bake_action_objects', 'bake_action_objects_iter', 'bpy', 'contextlib', 'dataclass', 'rna_idprop_value_to_python']
+## kf interp enum: ['CONSTANT', 'LINEAR', 'BEZIER', 'SINE', 'QUAD', 'CUBIC', 'QUART', 'QUINT', 'EXPO', 'CIRC', 'BACK', 'BOUNCE', 'ELASTIC']
+## kf easing: ['AUTO', 'EASE_IN', 'EASE_OUT', 'EASE_IN_OUT']
+## image_settings props: ['rna_type', 'media_type', 'file_format', 'color_mode', 'color_depth', 'quality', 'compression', 'use_preview', 'exr_codec', 'use_exr_interleave', 'use_jpeg2k_ycc', 'use_jpeg2k_cinema_preset', 'use_jpeg2k_cinema_48', 'jpeg2k_codec', 'tiff_codec', 'use_cineon_log', 'cineon_black', 'cineon_white', 'cineon_gamma', 'views_format', 'stereo_3d_format', 'color_management', 'view_settings', 'display_settings', 'linear_colorspace_settings', 'has_linear_colorspace']
+## enum media_type: ['IMAGE', 'MULTI_LAYER_IMAGE', 'VIDEO']
+## after media_type VIDEO, file_format: ['AVIF', 'JPEG', 'OPEN_EXR', 'PNG', 'WEBP', 'BMP', 'CINEON', 'DPX', 'IRIS', 'JPEG2000', 'HDR', 'TARGA', 'TARGA_RAW', 'TIFF', 'OPEN_EXR_MULTILAYER', 'FFMPEG']
+## ffmpeg set: ok
+## ffmpeg format: ['MPEG4', 'MKV', 'WEBM', 'AVI', 'DV', 'FLASH', 'MPEG1', 'MPEG2', 'OGG', 'QUICKTIME']
+## ffmpeg codec: ['NONE', 'AV1', 'H264', 'H265', 'WEBM', 'DNXHD', 'DV', 'FFV1', 'FLASH', 'HUFFYUV', 'MPEG1', 'MPEG2', 'MPEG4', 'PNG', 'PRORES', 'QTRLE', 'THEORA']
+## ffmpeg crf: ['NONE', 'LOSSLESS', 'PERC_LOSSLESS', 'HIGH', 'MEDIUM', 'LOW', 'VERYLOW', 'LOWEST', 'CUSTOM']
+## eevee props: ['taa_samples', 'taa_render_samples', 'use_shadow_jitter_viewport', 'clamp_volume_direct', 'clamp_volume_indirect', 'volumetric_start', 'volumetric_end', 'volumetric_tile_size', 'volumetric_samples', 'volumetric_sample_distribution', 'volumetric_ray_depth', 'volumetric_light_clamp', 'use_volumetric_shadows', 'volumetric_shadow_samples', 'use_volume_custom_range', 'use_fast_gi', 'fast_gi_thickness_near', 'fast_gi_quality', 'fast_gi_step_count', 'fast_gi_ray_count', 'fast_gi_method', 'fast_gi_distance', 'fast_gi_bias', 'fast_gi_resolution', 'use_shadows', 'shadow_pool_size', 'shadow_ray_count', 'shadow_step_count', 'use_raytracing', 'shadow_resolution_scale']
+## cycles sample/denoise: ['device', 'use_denoising', 'denoiser', 'denoising_prefilter', 'denoising_quality', 'denoising_input_passes', 'denoising_use_gpu', 'use_preview_denoising', 'preview_denoiser', 'preview_denoising_prefilter', 'preview_denoising_quality', 'preview_denoising_input_passes', 'preview_denoising_start_sample', 'preview_denoising_use_gpu', 'preview_denoising_upscale_quality', 'samples', 'preview_samples', 'use_sample_subset', 'sample_offset', 'sample_subset_length', 'sampling_pattern', 'use_layer_samples', 'light_sampling_threshold', 'use_adaptive_sampling', 'adaptive_min_samples', 'use_preview_adaptive_sampling', 'preview_adaptive_min_samples', 'direct_light_sampling_type', 'guiding_directional_sampling_type', 'guiding_training_samples', 'sample_clamp_direct', 'sample_clamp_indirect']
+## view transform enum: ['NONE']
+## look enum sample: ['NONE']
+## material blend props: ['surface_render_method', 'blend_method', 'show_transparent_back', 'use_transparent_shadow', 'use_raytrace_refraction', 'use_screen_refraction', 'refraction_depth', 'thickness_mode', 'use_thickness_from_shadow']
+## surface_render_method: ['DITHERED', 'BLENDED']
+## text props: ['offset', 'extrude', 'bevel_depth', 'align_x', 'align_y', 'size', 'body']
+## compositor nodes key: ['CompositorNodeCurveRGB', 'CompositorNodeCustomGroup', 'CompositorNodeExposure', 'CompositorNodeGlare', 'CompositorNodeGroup', 'CompositorNodeLensdist', 'CompositorNodeOutputFile', 'CompositorNodeRLayers', 'CompositorNodeViewer']
+## node group interface types: ['INPUT', 'OUTPUT']
+## modifier types: ['GREASE_PENCIL_VERTEX_WEIGHT_PROXIMITY', 'DATA_TRANSFER', 'MESH_CACHE', 'MESH_SEQUENCE_CACHE', 'NORMAL_EDIT', 'WEIGHTED_NORMAL', 'UV_PROJECT', 'UV_WARP', 'VERTEX_WEIGHT_EDIT', 'VERTEX_WEIGHT_MIX', 'VERTEX_WEIGHT_PROXIMITY', 'GREASE_PENCIL_COLOR', 'GREASE_PENCIL_TINT', 'GREASE_PENCIL_OPACITY', 'GREASE_PENCIL_VERTEX_WEIGHT_ANGLE', 'GREASE_PENCIL_TIME', 'GREASE_PENCIL_TEXTURE', 'ARRAY', 'BEVEL', 'BOOLEAN', 'BUILD', 'DECIMATE', 'EDGE_SPLIT', 'NODES', 'MASK', 'MIRROR', 'MESH_TO_VOLUME', 'MULTIRES', 'REMESH', 'SCREW', 'SKIN', 'SOLIDIFY', 'SUBSURF', 'TRIANGULATE', 'VOLUME_TO_MESH', 'WELD', 'WIREFRAME', 'GREASE_PENCIL_ARRAY', 'GREASE_PENCIL_BUILD', 'GREASE_PENCIL_LENGTH', 'LINEART', 'GREASE_PENCIL_MIRROR', 'GREASE_PENCIL_MULTIPLY', 'GREASE_PENCIL_SIMPLIFY', 'GREASE_PENCIL_SUBDIV', 'GREASE_PENCIL_ENVELOPE', 'GREASE_PENCIL_OUTLINE', 'ARMATURE', 'CAST', 'CURVE', 'DISPLACE', 'HOOK', 'LAPLACIANDEFORM', 'LATTICE', 'MESH_DEFORM', 'SHRINKWRAP', 'SIMPLE_DEFORM', 'SMOOTH', 'CORRECTIVE_SMOOTH', 'LAPLACIANSMOOTH', 'SURFACE_DEFORM', 'WARP', 'WAVE', 'VOLUME_DISPLACE', 'GREASE_PENCIL_HOOK', 'GREASE_PENCIL_NOISE', 'GREASE_PENCIL_OFFSET', 'GREASE_PENCIL_SMOOTH', 'GREASE_PENCIL_THICKNESS', 'GREASE_PENCIL_LATTICE', 'GREASE_PENCIL_DASH', 'GREASE_PENCIL_ARMATURE', 'GREASE_PENCIL_SHRINKWRAP', 'CLOTH', 'COLLISION', 'DYNAMIC_PAINT', 'EXPLODE', 'FLUID', 'OCEAN', 'PARTICLE_INSTANCE', 'PARTICLE_SYSTEM', 'SOFT_BODY', 'SURFACE']
+## bevel mod props: ['width', 'segments', 'limit_method', 'angle_limit', 'profile', 'harden_normals']
+## boolean solvers: ['FLOAT', 'EXACT', 'MANIFOLD']
+## shade smooth by angle op: ['shade_auto_smooth', 'shade_flat', 'shade_smooth', 'shade_smooth_by_angle', 'shaderfx_add', 'shaderfx_copy', 'shaderfx_move_down', 'shaderfx_move_to_index', 'shaderfx_move_up', 'shaderfx_remove']
+## world props: ['node_tree', 'use_nodes']
+## gn RandomValue data types: ['FLOAT', 'INT', 'BOOLEAN', 'FLOAT_VECTOR', 'FLOAT_COLOR', 'QUATERNION', 'FLOAT4X4', 'STRING', 'INT8', 'INT16_2D', 'INT32_2D', 'FLOAT2', 'FLOAT4', 'BYTE_COLOR']
+## follow path / track: ['CLAMP_TO', 'DAMPED_TRACK', 'TRACK_TO', 'FOLLOW_PATH']
+## cycles hidden props: ['use_denoising', 'samples', 'preview_samples', 'adaptive_threshold', 'device', 'denoiser']

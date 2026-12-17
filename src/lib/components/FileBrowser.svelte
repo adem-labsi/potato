@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import ImageViewer, { type ViewerImage } from './ImageViewer.svelte';
+	import { useHub } from '#lib/hub.svelte.ts';
 	import { fromDataTransfer, fromFileList, useUploads } from '#lib/uploads.svelte.ts';
 	import { appsFor, isImage, type AppStatus } from '#lib/artcraft.ts';
 
@@ -12,10 +13,16 @@
 	}
 
 	/** bump to reload (e.g. on a server "files" event) */
-	let { version = 0, apps = [], admin = false }: { version?: number; apps?: AppStatus[]; admin?: boolean } = $props();
+	let {
+		version = 0,
+		apps = [],
+		admin = false,
+		basePath = '',
+		locked = false
+	}: { version?: number; apps?: AppStatus[]; admin?: boolean; basePath?: string; locked?: boolean } = $props();
 	type Root = 'me' | 'shared' | 'scratchpad' | 'users';
 	const TABS: { id: Root; label: string; admin?: boolean }[] = [
-		{ id: 'me', label: 'My files' },
+		{ id: 'me', label: 'Project files' },
 		{ id: 'shared', label: 'Shared' },
 		{ id: 'scratchpad', label: 'Scratchpad' },
 		{ id: 'users', label: 'All users', admin: true }
@@ -24,11 +31,15 @@
 
 	let root: Root = $state('me');
 	let path = $state('');
+	// `basePath` (the project's folder) applies to the user's own roots, not to the shared space
+	const prefix = $derived(root === 'me' || root === 'scratchpad' ? basePath : '');
+	const fullPath = (rel = path) => [prefix, rel].filter(Boolean).join('/');
 	let entries: Entry[] = $state([]);
 	let base = $state('');
 	let err = $state('');
 	let loading = $state(false);
 	const uploads = useUploads();
+	const hub = useHub();
 	let menuOpen = $state(false);
 	let menuWrap: HTMLDivElement | undefined = $state();
 	let dragging = $state(false);
@@ -37,13 +48,14 @@
 	let loadedAt = $state(Date.now());
 	let recheck: ReturnType<typeof setTimeout> | undefined;
 	const FRESH_MS = 6000;
+	const HUB_DIRS = new Set(['.git', '.agent-hub', '.agents', '.claude', '.codex', '.opencode']);
 
 	let crumbs = $derived(path ? path.split('/') : []);
 	let webReady = $derived(new Set(apps.filter((a) => a.webInstalled).map((a) => a.id)));
 
 	async function load() {
 		loading = true;
-		const res = await fetch(`/api/files?root=${root}&path=${encodeURIComponent(path)}`).catch(() => null);
+		const res = await fetch(`/api/files?root=${root}&path=${encodeURIComponent(fullPath())}`).catch(() => null);
 		const j = res ? await res.json().catch(() => ({})) : { error: 'Hub unreachable' };
 		loading = false;
 		if (j.error) {
@@ -53,8 +65,9 @@
 			return;
 		}
 		err = '';
-		entries = j.entries;
-		base = j.base;
+		// the hub's own folders in a project aren't the user's files
+		entries = path ? j.entries : (j.entries as Entry[]).filter((e) => !HUB_DIRS.has(e.name));
+		base = hub.project?.name ?? j.base;
 		loadedAt = Date.now();
 		// re-check soon so "writing…" markers clear once a file stops changing
 		clearTimeout(recheck);
@@ -62,13 +75,13 @@
 	}
 
 	$effect(() => {
-		void root, path, version;
+		void root, path, version, basePath;
 		load();
 	});
 
 	const join = (name: string) => (path ? `${path}/${name}` : name);
 	const raw = (name: string, download = false) =>
-		`/api/files/raw?root=${root}&path=${encodeURIComponent(join(name))}${download ? '&download' : ''}`;
+		`/api/files/raw?root=${root}&path=${encodeURIComponent(fullPath(join(name)))}${download ? '&download' : ''}`;
 	/** web apps that open this file, its usual app first */
 	const openers = (name: string) => {
 		if (!writable(root)) return [];
@@ -89,7 +102,7 @@
 				name: e.name,
 				size: e.size,
 				download: raw(e.name, true),
-				openHref: app ? `/apps/${app.id}?root=${root}&file=${encodeURIComponent(join(e.name))}` : undefined,
+				openHref: app ? `/apps/${app.id}?root=${root}&file=${encodeURIComponent(fullPath(join(e.name)))}` : undefined,
 				openLabel: app ? `Open in ${app.name}` : undefined,
 				openIcon: app?.icon
 			};
@@ -104,7 +117,7 @@
 	/** Queue files for upload into the current folder; the upload runs in the background. */
 	function upload(items: { file: File; rel: string }[]) {
 		if (!items.length || !writable(root)) return;
-		uploads.add(items, root as 'me' | 'shared', path);
+		uploads.add(items, root as 'me' | 'shared', fullPath(), hub.state.activeProjectId ?? '');
 		menuOpen = false;
 	}
 	// refresh this folder as files land
@@ -151,11 +164,13 @@
 	ondragleave={(e) => e.currentTarget === e.target && (dragging = false)}
 	ondrop={onDrop}
 >
-	<div class="panel-strip" role="tablist" aria-label="Location">
-		{#each TABS.filter((t) => !t.admin || admin) as t (t.id)}
-			<button class="panel-tab" role="tab" aria-selected={root === t.id} onclick={() => ((root = t.id), (path = ''))}>{t.label}</button>
-		{/each}
-	</div>
+	{#if !locked}
+		<div class="panel-strip" role="tablist" aria-label="Location">
+			{#each TABS.filter((t) => !t.admin || admin) as t (t.id)}
+				<button class="panel-tab" role="tab" aria-selected={root === t.id} onclick={() => ((root = t.id), (path = ''))}>{t.label}</button>
+			{/each}
+		</div>
+	{/if}
 	<div class="bar">
 		<nav class="crumbs" aria-label="Path">
 			<button class="crumb" onclick={() => (path = '')}>{base || '/' + root}</button>
@@ -223,7 +238,7 @@
 							<button class="btn sm ghost" onclick={() => (viewing = imageEntries.indexOf(e))}>View</button>
 						{/if}
 						{#each op.slice(0, 1) as a}
-							<a class="btn sm" href="/apps/{a.id}?root={root}&file={encodeURIComponent(join(e.name))}" title="Open in {a.name}">
+							<a class="btn sm" href="/apps/{a.id}?root={root}&file={encodeURIComponent(fullPath(join(e.name)))}" title="Open in {a.name}">
 								{#if a.icon}<img src={a.icon} alt="" width="14" height="14" />{/if}Open in {a.name}
 							</a>
 						{/each}
@@ -236,11 +251,11 @@
 				<Icon name="folder" size={28} />
 				<p>
 					{root === 'me'
-						? 'Nothing here yet. Only you (and admins) can see this folder. Agents save what they make for you here; drop files to upload.'
+						? 'Nothing here yet. Only you (and admins) can see this project’s folder. Agents save their work here; drop files to upload.'
 						: root === 'shared'
 							? 'Nothing shared yet. Everyone on the hub can see and change files here. Drop files or folders to upload.'
 							: root === 'scratchpad'
-								? 'Your agents’ temporary files appear here.'
+								? 'Temporary files of this project’s agents appear here.'
 								: 'No user folders yet.'}
 				</p>
 			</div>

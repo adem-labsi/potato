@@ -108,12 +108,14 @@ ENV
 }
 
 build_image() {
-	say "Building the image (first build downloads ~1.5 GB of ArtCraft releases, cached in $CACHE)"
+	say "Building the image (resolves latest stable ArtCraft apps, Blender and agent CLIs; verified downloads are cached)"
 	mkdir -p "$CACHE"
+	local refresh
+	refresh=$(date +%s)
 	if [ "$RUNTIME" = podman ]; then
-		podman build -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
+		podman build --build-arg "REFRESH=$refresh" -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
 	else
-		docker build -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
+		docker build --build-arg "REFRESH=$refresh" -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
 	fi
 }
 
@@ -138,6 +140,8 @@ Volume=$NAME-data:/data
 Volume=$NAME-claude:/home/node/.claude
 Volume=$NAME-opencode-share:/home/node/.local/share/opencode
 Volume=$NAME-opencode-config:/home/node/.config/opencode
+Volume=$NAME-manicode:/home/node/.config/manicode
+Volume=$NAME-agents:/home/node/.agents
 Volume=$DATA_ROOT/workspace:/workspace:Z
 Volume=$DATA_ROOT/shared:/shared:Z
 Volume=$DATA_ROOT/scratchpad:/scratchpad:Z
@@ -200,6 +204,7 @@ start() {
 			-p "127.0.0.1:$PORT:3000" \
 			-v "$NAME-data":/data -v "$NAME-claude":/home/node/.claude \
 			-v "$NAME-opencode-share":/home/node/.local/share/opencode -v "$NAME-opencode-config":/home/node/.config/opencode \
+			-v "$NAME-manicode":/home/node/.config/manicode -v "$NAME-agents":/home/node/.agents \
 			-v "$DATA_ROOT/workspace":/workspace -v "$DATA_ROOT/shared":/shared \
 			-v "$DATA_ROOT/scratchpad":/scratchpad -v "$DATA_ROOT/users":/users \
 			"$IMAGE" >/dev/null
@@ -226,7 +231,8 @@ summary() {
     Logs:      $0 logs
     Update:    $0 update
 Next: sign in, open Chats → Claude Code → Connect → "Log in with Claude",
-      test DeepSeek, then connect OpenArt / Magnific under Apps → Online services.
+      test DeepSeek, log in to Freebuff (DeepSeek is its default), then connect
+      OpenArt / Magnific under Apps → Online services. Create a project under Projects.
 TXT
 }
 

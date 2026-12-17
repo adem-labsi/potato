@@ -124,8 +124,9 @@ export function appsFor(fileName: string) {
 export const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
 export const isImage = (fileName: string) => IMAGE_EXT.has(extOf(fileName));
 
-/** Default app set per agent kind: Claude handles many MCP tools well; keep a small model lean. */
+/** Shared ArtCraft app set: every installed app is available to every agent through MCP. */
 export const DEFAULT_APPS: Record<string, string[]> = {
 	claude: ARTCRAFT_APPS.map((a) => a.id),
-	opencode: ['wordcraft', 'gridcraft', 'deckcraft', 'filmcraft']
+	opencode: ARTCRAFT_APPS.map((a) => a.id),
+	freebuff: ARTCRAFT_APPS.map((a) => a.id)
 };

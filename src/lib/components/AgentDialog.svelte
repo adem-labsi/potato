@@ -18,6 +18,8 @@
 	let loginCode = $state('');
 	let loginBusy = $state(false);
 	let loginError = $state('');
+	let freebuffLoginUrl = $state('');
+	let freebuffLoginBusy = $state(false);
 
 	// open/close the native dialog (focus trap, Escape and focus return come with showModal)
 	$effect(() => {
@@ -27,6 +29,7 @@
 			const a = hub.state.agents[agentId];
 			modelValue = a.model;
 			loginUrl = loginCode = loginError = '';
+			freebuffLoginUrl = '';
 			loadModels(agentId);
 		} else if (!agentId && dialog.open) dialog.close();
 	});
@@ -74,12 +77,30 @@
 		else loginError = r.info || r.error || 'Login failed.';
 	}
 
-	function toggleApp(id: string, on: boolean) {
-		if (!agent) return;
-		const next = on ? [...agent.apps, id] : agent.apps.filter((x) => x !== id);
-		hub.act({ action: 'apps', id: agent.id, apps: next });
+	async function startFreebuffLogin() {
+		freebuffLoginBusy = true;
+		const tab = window.open('about:blank', '_blank');
+		const r = await hub.act({ action: 'freebuffLogin' });
+		freebuffLoginBusy = false;
+		if (r.url) {
+			freebuffLoginUrl = r.url;
+			if (tab) tab.location.href = r.url;
+		} else {
+			tab?.close();
+			loginError = r.error || 'Could not start Freebuff login.';
+		}
 	}
-	const setAll = (ids: string[]) => agent && hub.act({ action: 'apps', id: agent.id, apps: ids });
+
+	// The MCP list is shared by every agent: toggles change it for all of them.
+	const toggleApp = (id: string, on: boolean) => {
+		const cur = hub.state.shared.apps;
+		hub.act({ action: 'apps', apps: on ? [...cur, id] : cur.filter((x) => x !== id) });
+	};
+	const setAll = (ids: string[]) => hub.act({ action: 'apps', apps: ids });
+	const toggleConnector = (id: string, on: boolean) => {
+		const cur = hub.state.shared.connectors;
+		hub.act({ action: 'connectors', ids: on ? [...cur, id] : cur.filter((x) => x !== id) });
+	};
 	let installedApps = $derived(apps.filter((a) => a.installed));
 </script>
 
@@ -115,6 +136,20 @@
 						</div>
 					{/if}
 					{#if loginError}<p class="error" role="alert">{loginError}</p>{/if}
+				{:else if agent.kind === 'freebuff'}
+					<p class="lead">Freebuff is the free AI coding agent CLI. Sign in once from this machine: open the login link, approve it in your browser, then test the connection. Its login lives in the container's <code>agent-hub-manicode</code> volume.</p>
+					<div class="row">
+						<button class="btn primary" disabled={freebuffLoginBusy} onclick={startFreebuffLogin}>
+							<Icon name="login" />{freebuffLoginBusy ? 'Starting…' : 'Log in with Freebuff'}
+						</button>
+						{#if freebuffLoginUrl}
+							<a class="btn" href={freebuffLoginUrl} target="_blank" rel="noopener">Open login page</a>
+						{/if}
+					</div>
+					{#if freebuffLoginUrl}
+						<span class="help">Approve the login in the new tab; once it says you are signed in, click <b>Test connection</b> below.</span>
+					{/if}
+					{#if loginError}<p class="error" role="alert">{loginError}</p>{/if}
 				{:else}
 					<p class="lead">No key needed: the free DeepSeek model is served by OpenCode Zen. Pick a model, then test the connection (sends a tiny “Reply OK” prompt).</p>
 				{/if}
@@ -132,25 +167,35 @@
 					<span class="help">
 						{agent.kind === 'claude'
 							? 'Aliases follow the latest version. Changing the model starts a new chat session.'
-							: 'Live list from opencode models. Changing it requires a new connection test.'}
+							: agent.kind === 'freebuff'
+								? 'Freebuff free models. Default is DeepSeek V4 Flash; the model is written to Freebuff settings before each run.'
+								: 'Live list from opencode models. Changing it requires a new connection test.'}
 					</span>
 				</div>
 			</section>
 
 			<section>
 				<div class="section-head">
-					<h3>ArtCraft apps</h3>
+					<h3>Shared MCP servers</h3>
 					<div class="row tight">
 						<button class="btn ghost sm" onclick={() => setAll(installedApps.map((a) => a.id))}>All</button>
 						<button class="btn ghost sm" onclick={() => setAll([])}>None</button>
 					</div>
 				</div>
-				<p class="lead">Apps this agent can drive through MCP. Each one adds tools to the agent’s context, so keep a small model’s set lean.</p>
+				<p class="lead">One shared set of MCP servers for <b>every</b> agent (Claude Code, OpenCode and Freebuff): Blender, the ArtCraft apps and connected online services. Every project sandbox gets the same servers.</p>
 				<ul class="apps">
+					<li>
+						<label class:disabled={!hub.state.shared.blender}>
+							<input type="checkbox" checked={hub.state.shared.blender} disabled />
+							<span class="mono">B</span>
+							<span class="name">Blender</span>
+							<span class="group">{hub.state.shared.blender ? '3D · headless MCP' : 'not installed'}</span>
+						</label>
+					</li>
 					{#each installedApps as app (app.id)}
 						<li>
 							<label>
-								<input type="checkbox" checked={agent.apps.includes(app.id)} onchange={(e) => toggleApp(app.id, e.currentTarget.checked)} />
+								<input type="checkbox" checked={hub.state.shared.apps.includes(app.id)} onchange={(e) => toggleApp(app.id, e.currentTarget.checked)} />
 								{#if app.icon}<img src={app.icon} alt="" width="20" height="20" />{:else}<span class="mono">{app.name[0]}</span>{/if}
 								<span class="name">{app.name}</span>
 								<span class="group">{app.group}</span>
@@ -166,25 +211,32 @@
 					<h3>Online services</h3>
 					<a class="btn ghost sm" href="/apps#services" onclick={() => dialog?.close()}>Manage</a>
 				</div>
-				<p class="lead">Remote MCP servers signed in to your accounts. They can spend your credits.</p>
+				<p class="lead">Remote MCP servers signed in to your accounts, shared by every agent. They can spend your credits.</p>
 				<ul class="apps">
 					{#each hub.state.connectors as c (c.id)}
 						<li>
 							<label class:disabled={!c.connected}>
 								<input
 									type="checkbox"
-									checked={agent.connectors.includes(c.id)}
-									onchange={(e) =>
-										hub.act({
-											action: 'connectors',
-											id: agent.id,
-											ids: e.currentTarget.checked ? [...agent.connectors, c.id] : agent.connectors.filter((x) => x !== c.id)
-										})}
+									checked={hub.state.shared.connectors.includes(c.id)}
+									disabled={!c.connected}
+									onchange={(e) => toggleConnector(c.id, e.currentTarget.checked)}
 								/>
 								<span class="name">{c.name}</span>
 								<span class="group">{c.connected ? 'connected' : 'not connected'}</span>
 							</label>
 						</li>
+					{/each}
+				</ul>
+			</section>
+			<section>
+				<h3>Shared skills</h3>
+				<p class="lead">Every agent (and every project sandbox) can use the same skills:</p>
+				<ul class="skills">
+					{#each hub.state.skills as skill (skill)}
+						<li><code>{skill}</code></li>
+					{:else}
+						<li class="empty">No shared skills found.</li>
 					{/each}
 				</ul>
 			</section>
@@ -352,6 +404,17 @@
 	.empty {
 		color: var(--fg-muted);
 		font-size: var(--text-sm);
+	}
+	.skills {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.skills code {
+		font-size: 11px;
 	}
 	footer {
 		border-top: 1px solid #4a4a4a;

@@ -1,0 +1,14 @@
+#!/bin/bash
+# encode <frames_dir> <out_basename> [fps=24] [gif_width=480] [gif_fps=12]
+#   frames_dir/f_0001.png ... -> <out>.mp4 (H.264, yuv420p, crf 18, faststart) + <out>.gif (palette, loops)
+set -euo pipefail
+dir=$1; out=$2; fps=${3:-24}; gw=${4:-480}; gfps=${5:-12}
+ffmpeg -y -loglevel error -framerate "$fps" -i "$dir/f_%04d.png" \
+  -c:v libx264 -pix_fmt yuv420p -crf 18 -movflags +faststart "$out.mp4"
+ffmpeg -y -loglevel error -framerate "$fps" -i "$dir/f_%04d.png" \
+  -vf "fps=$gfps,scale=$gw:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4" \
+  -loop 0 "$out.gif"
+for f in "$out.mp4" "$out.gif"; do
+  printf '%s  %s  %s\n' "$f" "$(du -h "$f" | cut -f1)" \
+    "$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames,width,height -of csv=p=0 "$f")"
+done

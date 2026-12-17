@@ -2,6 +2,7 @@ import { json, redirect } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
 import { COOKIE, sessionUser } from '#lib/server/auth.ts';
 import { hub } from '#lib/server/hub.ts';
+import { activeProjectId } from '#lib/server/projects.ts';
 
 const PUBLIC = ['/login', '/favicon'];
 
@@ -19,6 +20,12 @@ export const handle: Handle = async ({ event, resolve }) => {
 	if (path.startsWith('/admin') && event.locals.user?.role !== 'admin') {
 		if (path.startsWith('/api/')) return json({ error: 'Admins only' }, { status: 403 });
 		redirect(303, '/');
+	}
+
+	// chat, files and apps only exist inside a selected project
+	if (event.locals.user && !activeProjectId(event.locals.user.username)) {
+		if (path.startsWith('/artcraft/')) return json({ error: 'Select a project first' }, { status: 403 });
+		if (path === '/' || /^\/(files|apps)(\/|$)/.test(path)) redirect(303, '/projects');
 	}
 
 	const res = await resolve(event);

@@ -11,13 +11,9 @@
 
 <div class="page">
 	<header>
-		<h1>Files</h1>
-		<p>
-			<b>My files</b> is private to you (<code>/users/{hub.state.me.username}</code>): agents save their work for you there.
-			<b>Shared</b> (<code>/shared</code>) is visible to everyone on the hub.
-		</p>
+		<h1>{hub.project?.name} · Files</h1>
 	</header>
-	<div class="body"><FileBrowser version={hub.filesVersion} apps={data.apps} admin={hub.state.me.role === 'admin'} /></div>
+	<div class="body"><FileBrowser basePath={hub.projectPath} version={hub.filesVersion} apps={data.apps} locked /></div>
 </div>
 
 <style>
@@ -31,16 +27,6 @@
 	}
 	h1 {
 		font-size: var(--text-lg);
-	}
-	header p {
-		margin: var(--space-1) 0 0;
-		color: var(--fg-muted);
-		font-size: var(--text-sm);
-		max-width: 80ch;
-	}
-	header b {
-		color: var(--fg-2);
-		font-weight: 600;
 	}
 	.body {
 		flex: 1;

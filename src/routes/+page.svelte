@@ -4,10 +4,12 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import AgentDialog from '#lib/components/AgentDialog.svelte';
 	import ActivityBar from '#lib/components/ActivityBar.svelte';
-	import RunSteps from '#lib/components/RunSteps.svelte';
+	import Reply from '#lib/components/Reply.svelte';
+	import QuestionCard from '#lib/components/QuestionCard.svelte';
 	import FileChips, { fmtSize } from '#lib/components/FileChips.svelte';
 	import RefPicker from '#lib/components/RefPicker.svelte';
 	import type { FileRef } from '#lib/types.ts';
+	import { linkify } from '#lib/links.ts';
 	import { agentStatus, ordinal, useHub } from '#lib/hub.svelte.ts';
 	import type { PageProps } from './$types';
 
@@ -31,13 +33,15 @@
 		ordered.filter((a) => a.id !== hub.state.activeId && a.enabled && a.connected && !(a.limitedUntil && a.limitedUntil > Date.now()))
 	);
 
-	// ---- attachments: uploaded to the user's private uploads/ folder, then sent with the message
+	// ---- attachments: uploaded into the project (outside its git history), then sent with the message
 	let attached: FileRef[] = $state([]);
 	let uploading = $state(0);
 	let dragOver = $state(false);
 	let picker: HTMLInputElement | undefined = $state();
 
 	async function attach(list: FileList | File[]) {
+		const dir = hub.projectPath ? `${hub.projectPath}/.agent-hub/uploads` : 'uploads';
+		const project = hub.state.activeProjectId ?? '';
 		const day = new Date().toISOString().slice(0, 10);
 		for (const f of Array.from(list)) {
 			if (f.size > 2 * 1024 ** 3) {
@@ -46,9 +50,9 @@
 			}
 			uploading++;
 			const name = f.name.replace(/[\/\\]/g, '_') || 'file';
-			const path = `uploads/${day}/${Date.now().toString(36)}-${name}`;
+			const path = `${dir}/${day}/${Date.now().toString(36)}-${name}`;
 			try {
-				const res = await fetch(`/api/files/raw?root=me&path=${encodeURIComponent(path)}`, { method: 'PUT', body: f });
+				const res = await fetch(`/api/files/raw?root=me&project=${project}&path=${encodeURIComponent(path)}`, { method: 'PUT', body: f });
 				const j = await res.json().catch(() => ({}));
 				if (!res.ok || !j.ok) throw new Error(j.error || j.message || `HTTP ${res.status}`);
 				attached = [...attached, { root: 'me', path, name, size: j.size ?? f.size, mtime: Date.now() }];
@@ -59,7 +63,7 @@
 			}
 		}
 	}
-	// /ref: pick existing files from My files / Shared to reference (no upload needed)
+	// /ref: pick existing project files to reference (no upload needed)
 	let refOpen = $state(false);
 	function onComposerInput() {
 		const m = input.match(/(^|\s)\/ref$/);
@@ -82,24 +86,6 @@
 		}
 	}
 
-	// turn /users/<me>/… and /shared/… paths in replies into links
-	const PATH_RE = /(\/users\/[a-z0-9_-]+|\/shared)(\/[^\s`'"()<>\]]+\.[A-Za-z0-9]{1,6})/g;
-	function linkify(text: string) {
-		const out: { t: string; href?: string }[] = [];
-		let last = 0;
-		for (const m of text.matchAll(PATH_RE)) {
-			const own = m[1] === `/users/${hub.state.me.username}`;
-			if (m[1] !== '/shared' && !own) continue;
-			const rel = m[2].slice(1).replace(/[.,;:]+$/, '');
-			const end = m.index! + m[1].length + 1 + rel.length;
-			out.push({ t: text.slice(last, m.index) });
-			out.push({ t: text.slice(m.index, end), href: `/api/files/raw?root=${own ? 'me' : 'shared'}&path=${encodeURIComponent(rel)}` });
-			last = end;
-		}
-		out.push({ t: text.slice(last) });
-		return out;
-	}
-
 	function move(i: number, dir: -1 | 1) {
 		const order = [...hub.state.order];
 		const j = i + dir;
@@ -114,7 +100,12 @@
 		const text = input.trim();
 		if ((!text && !attached.length) || sending || uploading) return;
 		sending = true;
-		const r = await hub.act({ action: 'send', text, files: attached.map(({ root, path }) => ({ root, path })) });
+		const r = await hub.act({
+			action: 'send',
+			text,
+			files: attached.map(({ root, path }) => ({ root, path })),
+			projectId: hub.state.activeProjectId
+		});
 		sending = false;
 		if (r.ok) {
 			input = '';
@@ -146,7 +137,7 @@
 	onMount(() => {
 		for (const id of hub.state.order) if (panes[id]) panes[id].scrollTop = panes[id].scrollHeight;
 		return hub.onEvent((ev) => {
-			if (ev.type === 'delta') follow(ev.agentId);
+			if (ev.type === 'delta' || ev.type === 'step') follow(ev.agentId);
 			else if (ev.type === 'state') for (const id of hub.state.order) follow(id);
 		});
 	});
@@ -258,16 +249,14 @@
 						{#each a.messages as m (m.id)}
 							<div class="msg {m.role}" class:relayed={!!m.from} class:pending={m.pending}>
 								{#if m.from}<div class="from">from {m.from}</div>{/if}
-								{#if m.role !== 'user'}<RunSteps msg={m} />{/if}
-								{#if m.pending && !m.text}
-									<span class="thinking" aria-label="Thinking"><i></i><i></i><i></i></span>
-								{:else}{#each linkify(m.text) as seg}{#if seg.href}<a class="path" href={seg.href} target="_blank" rel="noopener">{seg.t}</a>{:else}{seg.t}{/if}{/each}{/if}
+								{#if m.role === 'user'}<div class="said">{#each linkify(m.text, hub.state.me.username) as seg}{#if seg.href}<a class="path" href={seg.href} target="_blank" rel="noopener">{seg.t}</a>{:else}{seg.t}{/if}{/each}</div>{:else}<Reply msg={m} />{/if}
+								{#if m.questions?.length}<QuestionCard msg={m} agentId={a.id} open={!m.pending && !m.answered && !a.busy && m === a.messages.at(-1)} />{/if}
 								{#if m.files?.length}<FileChips files={m.files} apps={data.apps} compact={m.role === 'user'} />{/if}
 								{#if m.note}<div class="note">{m.note}</div>{/if}
 								<time datetime={new Date(m.at).toISOString()}>{time(m.at)}</time>
 							</div>
 						{:else}
-							<p class="empty">No messages yet. Type below to start.</p>
+							<p class="empty">No messages in {hub.project?.name ?? 'this project'} yet. Type below to start.</p>
 						{/each}
 					</div>
 				</article>
@@ -311,7 +300,7 @@
 				<ul class="attached" aria-label="Attachments">
 					{#each attached as f, i (f.path)}
 						<li>
-							<Icon name={f.path.startsWith('uploads/') ? 'file' : 'folder'} size={13} /><span class="an" title="{f.root === 'shared' ? '/shared' : 'My files'}/{f.path}">{f.name}</span><span class="as">{fmtSize(f.size)}</span>
+							<Icon name={/(^|\/)uploads\//.test(f.path) ? 'file' : 'folder'} size={13} /><span class="an" title="{f.path}">{f.name}</span><span class="as">{fmtSize(f.size)}</span>
 							<button type="button" class="btn ghost icon-only sm" aria-label="Remove {f.name}" onclick={() => (attached = attached.filter((_, j) => j !== i))}><Icon name="x" size={12} /></button>
 						</li>
 					{/each}
@@ -323,7 +312,7 @@
 				<button type="button" class="btn icon-only attach" aria-label="Attach files" title="Attach files (or drop / paste them)" onclick={() => picker?.click()}>
 					<Icon name="upload" />
 				</button>
-				<button type="button" class="btn icon-only attach" aria-label="Reference files (/ref)" title="Reference files from My files or Shared (type /ref)" onclick={() => (refOpen = true)}>
+				<button type="button" class="btn icon-only attach" aria-label="Reference files (/ref)" title="Reference files from this project (type /ref)" onclick={() => (refOpen = true)}>
 					<Icon name="folder" />
 				</button>
 				<textarea
@@ -569,9 +558,11 @@
 		max-width: min(92%, 760px);
 		padding: var(--space-2) var(--space-3) 18px;
 		border-radius: var(--radius);
-		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 		line-height: 1.55;
+	}
+	.said {
+		white-space: pre-wrap;
 	}
 	.msg time {
 		position: absolute;
@@ -620,24 +611,6 @@
 		font: 600 11px var(--font-body);
 		color: var(--relay);
 		margin-bottom: 2px;
-	}
-	.thinking {
-		display: inline-flex;
-		gap: 4px;
-		padding: 4px 0;
-	}
-	.thinking i {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--fg-muted);
-		animation: pulse 1s ease-in-out infinite;
-	}
-	.thinking i:nth-child(2) {
-		animation-delay: 0.15s;
-	}
-	.thinking i:nth-child(3) {
-		animation-delay: 0.3s;
 	}
 	.empty {
 		margin: auto;

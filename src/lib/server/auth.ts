@@ -8,7 +8,7 @@ export const COOKIE = 'hub_session';
 export const SESSION_DAYS = Number(process.env.SESSION_DAYS || 30);
 
 /** Actions a running agent may call with its per-run token (agent-to-agent messaging). */
-export const INTERNAL_ACTIONS = new Set(['agents', 'relay', 'relayResult']);
+export const INTERNAL_ACTIONS = new Set(['agents', 'relay', 'relayResult', 'ask']);
 
 function secret() {
 	if (process.env.HUB_SECRET) return process.env.HUB_SECRET;

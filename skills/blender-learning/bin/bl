@@ -1,0 +1,4 @@
+#!/bin/bash
+# bl script.py [args...]  -> run a script in headless Blender, factory settings.
+s=$(realpath "$1"); shift
+exec "${BLENDER_BIN:-blender}" -b --factory-startup --python-exit-code 1 --python "$s" -- "$@"

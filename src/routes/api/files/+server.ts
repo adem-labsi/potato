@@ -1,9 +1,11 @@
 import { json } from '@sveltejs/kit';
 import { find, list, rootDir } from '#lib/server/files.ts';
+import { viewer } from '#lib/server/projects.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ url, locals }) => {
-	const who = locals.user!;
+	const who = viewer(locals.user!);
+	if ((url.searchParams.get('root') || 'me') !== 'me') return json({ error: 'Only project files can be opened' }, { status: 403 });
 	const root = url.searchParams.get('root') || 'me';
 	const path = url.searchParams.get('path') || '';
 	const exts = url.searchParams.get('find');

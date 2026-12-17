@@ -28,9 +28,8 @@
 	<header>
 		<h1>Apps &amp; services</h1>
 		<p>
-			Agents drive these apps headlessly through MCP and save into the shared space. Open any of them here to
-			work on the same files yourself; apps marked <span class="badge accent">Shared</span> open from and save
-			straight to <code>/shared</code>.
+			Agents drive these apps headlessly through MCP on the files of <b>{hub.project?.name}</b>. Open any of them here
+			to work on the same files yourself; they open from and save to this project.
 		</p>
 	</header>
 
@@ -86,7 +85,6 @@
 								<h3>{a.name}</h3>
 								<span class="ver">{a.version ? `v${a.version}` : 'not installed'}</span>
 							</div>
-							{#if a.bridge && a.webInstalled}<span class="badge accent" title="Opens and saves files in /shared">Shared</span>{/if}
 						</div>
 						<p class="purpose">{a.purpose}</p>
 						<div class="meta">

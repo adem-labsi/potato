@@ -1,10 +1,10 @@
 import type { ConnectorStatus } from './connectors.ts';
 
-export type AgentKind = 'claude' | 'opencode';
+export type AgentKind = 'claude' | 'opencode' | 'freebuff';
 
-export type StepKind = 'tool' | 'render' | 'relay' | 'write' | 'think';
+export type StepKind = 'tool' | 'render' | 'relay' | 'write' | 'think' | 'command' | 'thought' | 'ask';
 
-/** One thing an agent did while producing a reply (a tool call, a render, a message to another agent). */
+/** One thing an agent did while producing a reply (a thought, a command, a tool call, a message to another agent). */
 export interface Step {
 	id: string;
 	label: string;
@@ -13,6 +13,21 @@ export interface Step {
 	status: 'running' | 'done' | 'error';
 	startedAt: number;
 	endedAt?: number;
+	/** length of the reply's text when this step happened: places it between the paragraphs */
+	offset?: number;
+	/** the command line, the tool's parameters, or the full thought */
+	input?: string;
+	/** what the command or tool returned (shortened) */
+	output?: string;
+}
+
+/** A question an agent asks the user; the answer is sent as the user's next message. */
+export interface Question {
+	question: string;
+	header?: string;
+	options: { label: string; description?: string }[];
+	/** several options may be picked */
+	multi?: boolean;
 }
 
 /** A file an agent produced, in the user's private folder (`me`) or the shared space. */
@@ -39,6 +54,10 @@ export interface ChatMessage {
 	note?: string;
 	/** files the run created or named */
 	files?: FileRef[];
+	/** questions the agent asked the user in this turn */
+	questions?: Question[];
+	/** the questions were answered from the question card */
+	answered?: boolean;
 }
 
 /** What an agent is doing right now (null when idle). */
@@ -64,11 +83,43 @@ export interface AgentState {
 	busy: boolean;
 	sessionId: string | null;
 	messages: ChatMessage[];
-	/** ArtCraft apps this agent may drive through MCP */
+	/** Shared MCP servers available to every agent: ArtCraft app ids (effective, hub-wide) */
 	apps: string[];
-	/** remote MCP connectors (OpenArt, Magnific) this agent may use */
+	/** Shared remote MCP connectors available to every agent (effective, hub-wide) */
 	connectors: string[];
 	activity: Activity | null;
+}
+
+/** A project sandbox: a git repository folder the agents work in. */
+export interface Project {
+	id: string;
+	name: string;
+	/** folder name under users/<user>/projects/ */
+	slug: string;
+	description: string;
+	repoUrl: string;
+	branch: string | null;
+	createdAt: number;
+	updatedAt: number;
+	/** not a project folder: the user's chats and files from before projects (no git) */
+	personal?: boolean;
+}
+
+export interface GitStatus {
+	initialized: boolean;
+	branch: string | null;
+	upstream: string | null;
+	ahead: number;
+	behind: number;
+	clean: boolean;
+	files: { path: string; status: string }[];
+}
+
+export interface GitCommit {
+	hash: string;
+	author: string;
+	date: string;
+	subject: string;
 }
 
 export interface HubState {
@@ -81,6 +132,13 @@ export interface HubState {
 	teamMode: boolean;
 	/** the signed-in user */
 	me: { username: string; role: 'admin' | 'user' };
+	/** this user's project sandboxes */
+	projects: Project[];
+	activeProjectId: string | null;
+	/** shared skills bundled with the hub (available to every agent) */
+	skills: string[];
+	/** shared MCP servers (Blender + ArtCraft apps) and connectors, hub-wide */
+	shared: { apps: string[]; connectors: string[]; blender: boolean };
 }
 
 export type HubEvent =

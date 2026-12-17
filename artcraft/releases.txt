@@ -1,4 +1,6 @@
 # app        version   web   (GitHub releases of github.com/storytold/<app>)
+# The version column is only a fallback note: fetch.mjs always resolves and installs the latest
+# stable (non-prerelease) release for every app on each build/update.
 wordcraft    0.19.1    yes
 gridcraft    0.20.0    yes
 deckcraft    0.20.0    yes

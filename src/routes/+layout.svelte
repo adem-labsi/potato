@@ -15,20 +15,62 @@
 	// svelte-ignore state_referenced_locally
 	const signedIn = !!data.state;
 	// svelte-ignore state_referenced_locally
-	const hub = setHub(new HubClient(data.state ?? { agents: {}, order: [], activeId: null, hasClaudeToken: false, connectors: [], teamMode: false, me: { username: '', role: 'user' } }));
-
-	let nav = $derived([
-		{ href: '/', label: 'Chats', key: '1' },
-		{ href: '/files', label: 'Files', key: '2' },
-		{ href: '/apps', label: 'Apps', key: '3' },
-		...(hub.state.me.role === 'admin' ? [{ href: '/admin/users', label: 'Users', key: '4' }] : [])
-	]);
-	const current = (href: string) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
-	let title = $derived(
-		page.url.pathname.startsWith('/apps/')
-			? (data.apps.find((a) => a.id === page.params.id)?.name ?? 'App')
-			: (nav.find((n) => current(n.href))?.label ?? 'Agent Hub')
+	const hub = setHub(
+		new HubClient(
+			data.state ?? {
+				agents: {},
+				order: [],
+				activeId: null,
+				hasClaudeToken: false,
+				connectors: [],
+				teamMode: false,
+				me: { username: '', role: 'user' },
+				projects: [],
+				activeProjectId: null,
+				skills: [],
+				shared: { apps: [], connectors: [], blender: false }
+			}
+		)
 	);
+
+	// log in → select a project → its chat, files and apps
+	let nav = $derived(
+		[
+			...(hub.project ? [{ href: '/', label: 'Chat' }, { href: '/files', label: 'Files' }, { href: '/apps', label: 'Apps' }] : []),
+			...(hub.state.me.role === 'admin' ? [{ href: '/admin/users', label: 'Users' }] : [])
+		].map((n, i) => ({ ...n, key: String(i + 1) }))
+	);
+	const current = (href: string) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
+	// chats, files and apps live in the selected project
+	let gated = $derived(['/', '/files', '/apps'].some(current));
+	// the project this tab shows: follows the selection (also from other tabs), but never throws away unsaved app changes
+	// svelte-ignore state_referenced_locally
+	let shown = $state(hub.state.activeProjectId);
+	$effect(() => {
+		if (!hub.dirty) shown = hub.state.activeProjectId;
+	});
+	$effect(() => {
+		if (signedIn && gated && !shown) goto('/projects');
+	});
+	async function switchProject(e: Event & { currentTarget: HTMLSelectElement }) {
+		const select = e.currentTarget;
+		const id = select.value;
+		if (id === 'all') {
+			select.value = hub.state.activeProjectId ?? '';
+			goto('/projects');
+			return;
+		}
+		if (hub.dirty && !confirm('The open app has unsaved changes. Switch project anyway?')) {
+			select.value = hub.state.activeProjectId ?? '';
+			return;
+		}
+		hub.dirty = false;
+		const r = await hub.act({ action: 'projectSetActive', id });
+		// an app's address names a file of the previous project
+		if (r.error) return;
+		if (page.url.pathname.startsWith('/apps/')) goto('/apps');
+		else if (!gated) goto('/');
+	}
 	let working = $derived(hub.ordered.filter((a) => a.activity));
 
 	// uploads keep running in the background while people move around the app
@@ -87,7 +129,18 @@
 				<a href={n.href} class="ws" aria-current={current(n.href) ? 'page' : undefined} title="{n.label} (Alt+{n.key})">{n.label}</a>
 			{/each}
 		</nav>
-		<div class="title">{title}</div>
+		<div class="title">
+			{#if hub.project}
+				<label class="project">
+					<Icon name="folder" size={14} />
+					<span class="visually-hidden">Project</span>
+					<select class="input" value={hub.state.activeProjectId} onchange={switchProject}>
+						{#each hub.state.projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+						<option value="all">All projects / new project…</option>
+					</select>
+				</label>
+			{/if}
+		</div>
 		<div class="right">
 			{#if working.length}
 				<span class="busy"><span class="spinner" aria-hidden="true"></span>{working.length} working</span>
@@ -101,7 +154,20 @@
 	</header>
 
 	<div class="content">
-		{@render children()}
+		{#if gated && shown !== hub.state.activeProjectId}
+			<div class="moved" role="alert">
+				<Icon name="alert" size={14} />
+				<span>Another project was selected elsewhere. This app still has unsaved changes from {hub.state.projects.find((p) => p.id === shown)?.name ?? 'the previous project'}.</span>
+				<button class="btn sm primary" onclick={() => hub.act({ action: 'projectSetActive', id: shown })}>Go back to it</button>
+				<button class="btn sm" onclick={() => ((hub.dirty = false), goto('/apps'))}>Discard changes</button>
+			</div>
+		{/if}
+		{#if gated}
+			<!-- a fresh page per project: nothing from the previous one stays open -->
+			{#key shown}{#if shown}{@render children()}{/if}{/key}
+		{:else}
+			{@render children()}
+		{/if}
 	</div>
 
 	<footer class="statusbar" aria-label="Status">
@@ -115,11 +181,10 @@
 				</span>
 			{/each}
 		{:else}
-			<span class="item muted">{hub.active ? `Ready · messages go to ${hub.active.name}` : 'No agent available: connect and enable one in Chats'}</span>
+			<span class="item muted">{!hub.project ? 'Select or create a project' : hub.active ? `Ready · messages go to ${hub.active.name}` : 'No agent available: connect and enable one in Chats'}</span>
 		{/if}
 		<span class="spacer"></span>
-		<span class="item muted">Shared: <code>/shared</code></span>
-		<span class="item muted hide-sm"><kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>3</kbd> workspaces</span>
+		{#if nav.length > 1}<span class="item muted hide-sm"><kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>{nav.length}</kbd> pages</span>{/if}
 	</footer>
 </div>
 {/if}
@@ -197,7 +262,37 @@
 		height: 1.5px;
 		background: var(--fg);
 	}
+	.project {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--fg-2);
+	}
+	.project select {
+		width: auto;
+		max-width: 260px;
+		height: 26px;
+		padding: 0 6px;
+		font-size: var(--text-sm);
+		font-weight: 600;
+	}
+	.moved {
+		position: absolute;
+		z-index: 20;
+		inset: 8px 8px auto;
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--warn);
+		border-radius: var(--radius);
+		background: var(--raised);
+	}
 	.title {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-width: 0;
 		justify-self: center;
 		font-weight: 600;
 		color: var(--fg);
@@ -232,6 +327,7 @@
 		color: var(--fg-muted);
 	}
 	.content {
+		position: relative;
 		min-width: 0;
 		min-height: 0;
 		display: flex;
@@ -273,11 +369,6 @@
 	}
 	.spacer {
 		flex: 1;
-	}
-	.statusbar code {
-		background: none;
-		border: 0;
-		padding: 0;
 	}
 	.toast {
 		position: fixed;

@@ -6,6 +6,7 @@ import { json } from '@sveltejs/kit';
 import { Readable } from 'node:stream';
 import { error } from '@sveltejs/kit';
 import { safePath } from '#lib/server/files.ts';
+import { viewer } from '#lib/server/projects.ts';
 import type { RequestHandler } from './$types';
 
 const TYPES: Record<string, string> = {
@@ -18,10 +19,11 @@ const TYPES: Record<string, string> = {
 
 export const GET: RequestHandler = async ({ url, locals }) => {
 	let full: string;
+	if ((url.searchParams.get('root') || 'me') !== 'me') error(403, 'Only project files can be opened');
 	try {
-		full = safePath(url.searchParams.get('root') || 'me', url.searchParams.get('path') || '', locals.user!);
+		full = safePath('me', url.searchParams.get('path') || '', viewer(locals.user!));
 	} catch (e) {
-		error(400, String(e));
+		error(400, e instanceof Error ? e.message : String(e));
 	}
 	const s = await stat(full).catch(() => null);
 	if (!s || !s.isFile()) error(404, 'Not found');
@@ -39,15 +41,16 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	});
 };
 
-/** Write a file into the user's folder or the shared space (app saves, uploads, chat attachments). */
+/** Write a file into the project (app saves, uploads, chat attachments). */
 export const PUT: RequestHandler = async ({ url, request, locals }) => {
 	const root = url.searchParams.get('root') || 'me';
-	if (root !== 'me' && root !== 'shared') error(403, 'Only your folder and the shared space are writable');
+	if (root !== 'me') error(403, 'Only project files can be written');
 	let full: string;
 	try {
-		full = safePath(root, url.searchParams.get('path') || '', locals.user!);
+		// uploads name their project, so they finish even if the user switches meanwhile
+		full = safePath(root, url.searchParams.get('path') || '', viewer(locals.user!, url.searchParams.get('project')));
 	} catch (e) {
-		error(400, String(e));
+		error(400, e instanceof Error ? e.message : String(e));
 	}
 	if (!request.body || !basename(full)) error(400, 'Missing file');
 	await mkdir(dirname(full), { recursive: true });

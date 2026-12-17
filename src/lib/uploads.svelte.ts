@@ -7,6 +7,8 @@ export interface UploadItem {
 	/** destination path inside the root */
 	path: string;
 	root: 'me' | 'shared';
+	/** project it goes to, so it finishes after switching to another one */
+	project: string;
 	size: number;
 	loaded: number;
 	status: 'queued' | 'uploading' | 'done' | 'error' | 'canceled';
@@ -47,10 +49,10 @@ export class UploadQueue {
 	}
 
 	/** Queue files; `rel` is each file's path relative to `dir` (keeps dropped folder trees). */
-	add(files: { file: File; rel: string }[], root: 'me' | 'shared', dir = '') {
+	add(files: { file: File; rel: string }[], root: 'me' | 'shared', dir = '', project = '') {
 		for (const { file, rel } of files) {
 			const path = (dir ? `${dir}/` : '') + rel.replace(/^\/+/, '');
-			this.items.push({ id: ++this.seq, name: rel, path, root, size: file.size, loaded: 0, status: 'queued', file });
+			this.items.push({ id: ++this.seq, name: rel, path, root, project, size: file.size, loaded: 0, status: 'queued', file });
 		}
 		this.pump();
 	}
@@ -68,7 +70,7 @@ export class UploadQueue {
 		item.status = 'uploading';
 		const xhr = new XMLHttpRequest();
 		item.xhr = xhr;
-		xhr.open('PUT', `/api/files/raw?root=${item.root}&path=${encodeURIComponent(item.path)}`);
+		xhr.open('PUT', `/api/files/raw?root=${item.root}&project=${item.project}&path=${encodeURIComponent(item.path)}`);
 		xhr.upload.onprogress = (e) => {
 			if (e.lengthComputable) item.loaded = e.loaded;
 		};

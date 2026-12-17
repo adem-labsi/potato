@@ -1,0 +1,20 @@
+[
+  {
+    "asset": "sky1",
+    "title": "Blue Sky and White Clouds",
+    "creator": "Image Catalog",
+    "license": "cc0 1.0",
+    "source": "https://www.flickr.com/photos/132795455@N08/18072340719",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "included_as": "assets/raw/sky1.jpg (re-encoded)"
+  },
+  {
+    "asset": "ibm1981",
+    "title": "IBM PC 1981",
+    "creator": "Mike Licht, NotionsCapital.com",
+    "license": "by 2.0",
+    "source": "https://www.flickr.com/photos/9106303@N05/6036834071",
+    "license_url": "https://creativecommons.org/licenses/by/2.0/",
+    "included_as": "assets/cut/ibm1981.png (background removed; cropped)"
+  }
+]

@@ -49,6 +49,8 @@ VOLUMES=(
 	-v "$NAME-claude":/home/node/.claude
 	-v "$NAME-opencode-share":/home/node/.local/share/opencode
 	-v "$NAME-opencode-config":/home/node/.config/opencode
+	-v "$NAME-manicode":/home/node/.config/manicode
+	-v "$NAME-agents":/home/node/.agents
 	-v "$WORKSPACE":/workspace:Z
 	-v "$SHARED":/shared:Z
 	-v "$SCRATCHPAD":/scratchpad:Z
@@ -62,14 +64,15 @@ summary() {
 	echo "    First sign-in: admin / ${ADMIN_PASSWORD:-admin} (change it under your name → Account)"
 }
 
-# ---------------------------------------------------------------- ArtCraft: local binaries first
-# GitHub can be very slow, so builds use ArtCraft binaries already on this machine when possible:
-#   ARTCRAFT_LOCAL (default ~/.cache/potato/artcraft-root) holds opt/artcraft/{bin,web,icons}.
-#   If it's empty, it's filled from an Agent Hub image built earlier. ARTCRAFT_DOWNLOAD=1 forces a
-#   fresh download from GitHub (e.g. after changing artcraft/releases.txt).
+# ---------------------------------------------------------------- latest stable ArtCraft + Blender
+# Every build/update resolves the latest stable ArtCraft releases and the latest stable Blender
+# from the network (REFRESH busts the image layer cache). Downloads are still reused from the cache
+# mount when the resolved version is unchanged. Offline / pinned builds can opt out explicitly:
+#   ARTCRAFT_OFFLINE=1 (use ARTCRAFT_LOCAL, default ~/.cache/potato/artcraft-root)
 ARTCRAFT_LOCAL=${ARTCRAFT_LOCAL:-$HOME/.cache/potato/artcraft-root}
-AGENTCLI_LOCAL=${AGENTCLI_LOCAL:-$HOME/.cache/potato/agentcli-root}
-ART_BUILD=()
+REFRESH=$(date +%s)
+ART_BUILD=(--build-arg "REFRESH=$REFRESH")
+
 # Copy a folder out of an existing image into DEST/<path> (once); true when DEST/<path>/<probe> exists.
 seed_from_image() { # runtime image path probe dest label
 	local rt=$1 img=$2 path=$3 probe=$4 dest=$5 label=$6
@@ -89,28 +92,20 @@ seed_from_image() { # runtime image path probe dest label
 	[ -e "$dest$path/$probe" ]
 }
 
-# Decide where the slow-to-download parts come from; fills ART_BUILD with --build-context flags.
 artcraft_source() { # $1 = runtime, $2 = existing image name
 	local rt=$1 img=$2
-	if [ "${ARTCRAFT_DOWNLOAD:-0}" = 1 ]; then
-		say "ArtCraft: downloading releases from GitHub (ARTCRAFT_DOWNLOAD=1)"
-	elif seed_from_image "$rt" "$img" /opt/artcraft bin/wordcraft-cli "$ARTCRAFT_LOCAL" ArtCraft; then
-		say "ArtCraft: using local binaries from $ARTCRAFT_LOCAL (no GitHub download)"
-		# replaces the Containerfile's "artcraft" stage with this folder
-		ART_BUILD+=(--build-context "artcraft=$ARTCRAFT_LOCAL")
+	if [ "${ARTCRAFT_OFFLINE:-0}" = 1 ]; then
+		seed_from_image "$rt" "$img" /opt/artcraft bin/wordcraft-cli "$ARTCRAFT_LOCAL" ArtCraft || true
+		if [ -x "$ARTCRAFT_LOCAL/opt/artcraft/bin/wordcraft-cli" ]; then
+			say "ArtCraft: offline mode, using local binaries from $ARTCRAFT_LOCAL"
+			ART_BUILD+=(--build-context "artcraft=$ARTCRAFT_LOCAL")
+		else
+			warn "ARTCRAFT_OFFLINE=1 but $ARTCRAFT_LOCAL has no ArtCraft binaries; the build will fetch them"
+		fi
 	else
-		say "ArtCraft: no local binaries yet, downloading from GitHub"
+		say "ArtCraft: fetching the latest stable releases from GitHub (Layer refresh #$REFRESH)"
 	fi
-
-	if [ "${AGENTCLI_DOWNLOAD:-0}" = 1 ]; then
-		say "Agent CLIs: installing from npm (AGENTCLI_DOWNLOAD=1)"
-	elif seed_from_image "$rt" "$img" /usr/local/pnpm bin/claude "$AGENTCLI_LOCAL" "Agent CLIs"; then
-		say "Agent CLIs: using local copies from $AGENTCLI_LOCAL (no npm download)"
-		# replaces the "agentcli" stage
-		ART_BUILD+=(--build-context "agentcli=$AGENTCLI_LOCAL")
-	else
-		say "Agent CLIs: no local copies yet, installing from npm"
-	fi
+	say "Agent CLIs: installing the latest Claude Code, OpenCode and Freebuff from npm"
 }
 
 case "$RUNTIME" in
@@ -183,23 +178,31 @@ TXT
 	ln -sf "$PWD/scripts/agent-hub.mjs" "$DATA/bin/agent-hub"
 	chmod +x scripts/agent-hub.mjs
 
-	# ArtCraft apps (optional, x86_64 only): downloaded and unpacked by Node, no extra tools needed
+	# ArtCraft apps (optional, x86_64 only): downloaded and unpacked by Node, no extra tools needed.
+	# Always resolve the latest stable releases unless ARTCRAFT_OFFLINE=1.
 	if [ "${ARTCRAFT:-1}" = 0 ]; then
 		warn "ARTCRAFT=0: skipping the ArtCraft apps."
-	elif [ "${ARTCRAFT_DOWNLOAD:-0}" != 1 ] && [ -x "$ARTCRAFT_LOCAL/opt/artcraft/bin/wordcraft-cli" ]; then
+	elif [ "${ARTCRAFT_OFFLINE:-0}" = 1 ] && [ -x "$ARTCRAFT_LOCAL/opt/artcraft/bin/wordcraft-cli" ]; then
 		ART="$ARTCRAFT_LOCAL/opt/artcraft"
 		export ARTCRAFT_DIR="$ART" PATH="$ART/bin:$PATH"
-		say "ArtCraft: using local binaries from $ART"
-	elif [ ! -d "$ART/bin" ]; then
-		if [ "$(uname -m)" = x86_64 ]; then
-			say "Installing ArtCraft apps into $ART"
-			ARTCRAFT_CACHE="$ARTCRAFT_CACHE" node artcraft/fetch.mjs artcraft/releases.txt "$ART"
-		else
-			warn "skipping ArtCraft apps (release binaries are x86_64 only); agents won't have them."
-		fi
+		say "ArtCraft: offline mode, using local binaries from $ART"
+	elif [ "$(uname -m)" = x86_64 ]; then
+		say "Installing the latest stable ArtCraft apps into $ART"
+		ARTCRAFT_CACHE="$ARTCRAFT_CACHE" node artcraft/fetch.mjs artcraft/releases.txt "$ART"
+	else
+		warn "skipping ArtCraft apps (release binaries are x86_64 only); agents won't have them."
 	fi
-	for cli in claude opencode; do
-		command -v "$cli" >/dev/null || warn "'$cli' isn't installed: pnpm add -g @anthropic-ai/claude-code opencode-ai"
+	# Blender (latest stable Linux x64 release) for the headless Blender MCP server
+	if [ "${BLENDER:-1}" = 0 ]; then
+		warn "BLENDER=0: skipping Blender."
+	elif [ "$(uname -m)" = x86_64 ]; then
+		BLENDER_DIR=${BLENDER_DIR:-$DATA/blender}
+		say "Installing the latest stable Blender into $BLENDER_DIR"
+		BLENDER_CACHE=${BLENDER_CACHE:-$HOME/.cache/agent-hub/blender} node scripts/fetch-blender.mjs "$BLENDER_DIR" || warn "Blender install failed; Blender MCP will be unavailable."
+		[ -x "$BLENDER_DIR/blender" ] && export BLENDER_BIN="$BLENDER_DIR/blender" PATH="$BLENDER_DIR:$PATH"
+	fi
+	for cli in claude opencode freebuff; do
+		command -v "$cli" >/dev/null || warn "'$cli' isn't installed: pnpm add -g @anthropic-ai/claude-code opencode-ai freebuff"
 	done
 
 	say "Starting on $BIND:$PORT (Ctrl+C stops it)"

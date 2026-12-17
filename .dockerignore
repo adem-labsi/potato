@@ -21,5 +21,7 @@ build
 
 # docs and deployment scripts aren't needed to build the image
 *.md
+# ...but the shared skills are markdown and must be in the image
+!skills/**/*.md
 deploy
 design-system

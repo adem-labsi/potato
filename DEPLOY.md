@@ -6,8 +6,9 @@ Tested target: **Ubuntu 24.04 LTS (x86_64)**, rootless podman 4.9+, systemd Quad
 
 - Ubuntu 24.04 or newer, **x86_64** (the ArtCraft release binaries are x86_64).
 - A normal user with `sudo` (the hub runs rootless as that user, not as root).
-- ~8 GB free disk (image ≈ 3 GB, plus the ArtCraft download cache and your files), 4 GB+ RAM.
-- Outbound internet: GitHub (ArtCraft releases), npm, Debian mirrors, Anthropic, OpenCode, OpenArt, Magnific.
+- ~10 GB free disk (image ≈ 4 GB including Blender, plus ArtCraft/Blender caches and your files), 4 GB+ RAM.
+- Outbound internet: GitHub (ArtCraft releases), download.blender.org (Blender releases), npm, Debian mirrors, Anthropic, OpenCode, Freebuff, OpenArt, Magnific.
+- Builds and `update` always resolve the latest stable ArtCraft releases and latest stable Blender (verified by SHA-256; downloaded assets are cached, version resolution is never skipped).
 - For HTTPS: a DNS name pointing at the server and ports 80/443 open.
 
 ## 1. Copy the project to the server
@@ -57,7 +58,9 @@ The script:
 1. Open the URL and sign in as **admin**. Add people under **Users** (each gets private chats and a private folder); change your own password under your name → Account.
 2. **Chats → Claude Code → Connect → Log in with Claude**, approve, paste the code, **Test connection**, enable.
 3. **OpenCode · DeepSeek → Connect → Test connection**, enable.
-4. Optional: **Apps → Online services → Connect OpenArt / Magnific**. The OAuth callback uses `ORIGIN`, so it must be the URL you actually use (it's set automatically from `DOMAIN`).
+4. **Freebuff → Connect → Log in with Freebuff**, approve in the browser, **Test connection**, enable. Its default model is DeepSeek V4 Flash; the hub writes the chosen free model to Freebuff's settings before each run.
+5. Optional: **Apps → Online services → Connect OpenArt / Magnific**. The OAuth callback uses `ORIGIN`, so it must be the URL you actually use (it's set automatically from `DOMAIN`).
+6. Every agent gets the same shared MCP servers (Blender, all ArtCraft apps, connected online services) and shared skills (Tenex, Caveman, motion prompts, Blender learning). Chats, files and apps belong to a project and open only once one is selected (top bar or **Projects**); chats and files from before projects stay available as **Personal (earlier work)**. Use **Projects** to create or clone a git sandbox for a project; all project sandboxes share the same hub connection (`agent-hub` CLI + per-run token) so agents can coordinate across projects.
 
 ## Day to day
 
@@ -86,13 +89,15 @@ Keep `ADMIN_PASSWORD` to letters, digits and `-_.+/=` (it's read by systemd's `E
 
 | Path | What |
 |---|---|
-| `~/agent-hub-data/users/<name>` | each user's private folder (their agents' outputs, chat attachments in `uploads/`) |
-| `~/agent-hub-data/shared` | shared space, visible to every user |
+| `~/agent-hub-data/users/<name>` | each user's private folder (their agents' outputs, chat attachments in `uploads/`, project sandboxes in `projects/<slug>/` with git) |
+| `~/agent-hub-data/shared` | no longer shown in the hub: files belong to projects |
 | `~/agent-hub-data/workspace` | agents' working directory |
 | `~/agent-hub-data/scratchpad` | per-user, per-agent temp files |
 | podman volume `agent-hub-data` | accounts (`users.json`), per-user chats (`chats/`), agent setup, OAuth tokens, session secret |
 | podman volume `agent-hub-claude` | Claude login |
 | podman volumes `agent-hub-opencode-*` | OpenCode data/config |
+| podman volume `agent-hub-manicode` | Freebuff login, settings and chat logs |
+| podman volume `agent-hub-agents` | shared agent skill links (`.agents/skills`, MCP config) |
 
 Back up with `podman volume export agent-hub-data > hub-data.tar` plus `~/agent-hub-data`.
 
@@ -110,4 +115,6 @@ Back up with `podman volume export agent-hub-data > hub-data.tar` plus `~/agent-
 - **`rootless podman can't run containers`** on 24.04: AppArmor may block unprivileged user namespaces. Check `sudo sysctl kernel.apparmor_restrict_unprivileged_userns`; the Ubuntu podman package normally ships a profile that allows it. Updating podman/apparmor usually fixes it.
 - **Service doesn't start after a reboot**: `loginctl show-user $USER | grep Linger` must say `Linger=yes`.
 - **OpenArt/Magnific sign-in fails with a redirect error**: `ORIGIN` doesn't match the URL in your browser; fix it in `agent-hub.env` and restart.
+- **Freebuff says it's not signed in after a rebuild**: sign in again under **Chats → Freebuff → Connect → Log in with Freebuff**; the login lives in the `agent-hub-manicode` volume.
+- **Blender MCP tools say Blender is missing**: rebuild/update so the Blender stage resolves a current Linux x64 release; the hub logs the downloaded version during the build.
 - **Live updates stall behind another proxy**: disable response buffering for `text/event-stream` (Caddy does this with the generated config).

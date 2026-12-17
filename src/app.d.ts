@@ -5,7 +5,7 @@ declare global {
 			/** signed-in user, or null */
 			user: { username: string; role: 'admin' | 'user'; createdAt: number } | null;
 			/** a running agent calling back with its per-run token */
-			run: { user: string; agentId: string } | null;
+			run: import('#lib/server/hub.ts').RunContext | null;
 		}
 	}
 }

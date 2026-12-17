@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import type { AgentState, HubEvent, HubState } from '#lib/types.ts';
+import type { AgentState, HubEvent, HubState, Project } from '#lib/types.ts';
 
 const KEY = Symbol('hub');
 
@@ -12,6 +12,8 @@ export class HubClient {
 	notice = $state('');
 	/** ticks every second while an agent is working (for elapsed times) */
 	now = $state(Date.now());
+	/** an app has unsaved changes: ask before switching projects */
+	dirty = $state(false);
 	private listeners = new Set<(ev: HubEvent) => void>();
 
 	constructor(initial: HubState) {
@@ -24,6 +26,16 @@ export class HubClient {
 
 	get active(): AgentState | null {
 		return this.state.activeId ? this.state.agents[this.state.activeId] : null;
+	}
+
+	get project(): Project | null {
+		return this.state.projects.find((p) => p.id === this.state.activeProjectId) ?? null;
+	}
+
+	/** The selected project's folder inside the user's folder ('' for the personal files). */
+	get projectPath() {
+		const p = this.project;
+		return p && !p.personal ? `projects/${p.slug}` : '';
 	}
 
 	onEvent(fn: (ev: HubEvent) => void) {
@@ -90,6 +102,7 @@ export class HubClient {
 			});
 			const j = await res.json().catch(() => ({}));
 			if (!res.ok || j.error) this.notice = j.error || `Request failed (${res.status})`;
+			if (j.state) this.state = j.state;
 			return j;
 		} catch (e) {
 			this.notice = 'Network error: the hub is unreachable';

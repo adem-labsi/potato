@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import { fmtSize } from './FileChips.svelte';
+	import { useHub } from '#lib/hub.svelte.ts';
 	import type { FileRef } from '#lib/types.ts';
 
 	let { open = $bindable(false), onpick }: { open: boolean; onpick: (files: FileRef[]) => void } = $props();
@@ -11,8 +12,9 @@
 		size: number;
 		mtime: number;
 	}
+	const hub = useHub();
 	let dialog: HTMLDialogElement | undefined = $state();
-	let root: 'me' | 'shared' = $state('me');
+	const root = 'me';
 	let path = $state('');
 	let entries: Entry[] = $state([]);
 	let query = $state('');
@@ -24,6 +26,8 @@
 
 	let crumbs = $derived(path ? path.split('/') : []);
 	let shown = $derived(entries.filter((e) => !query.trim() || e.name.toLowerCase().includes(query.trim().toLowerCase())));
+	/** path inside the root: project files live in the project's folder */
+	const full = (p: string) => [hub.projectPath, p].filter(Boolean).join('/');
 	const join = (n: string) => (path ? `${path}/${n}` : n);
 	const keyOf = (r: string, p: string) => `${r}:${p}`;
 
@@ -38,13 +42,13 @@
 	});
 	$effect(() => {
 		if (!open) return;
-		void root, path;
+		void path;
 		load();
 	});
 
 	async function load() {
 		loading = true;
-		const res = await fetch(`/api/files?root=${root}&path=${encodeURIComponent(path)}`).catch(() => null);
+		const res = await fetch(`/api/files?root=${root}&path=${encodeURIComponent(full(path))}`).catch(() => null);
 		const j = res ? await res.json().catch(() => ({})) : { error: 'Hub unreachable' };
 		loading = false;
 		if (j.error) {
@@ -57,7 +61,7 @@
 	}
 
 	function toggle(e: Entry) {
-		const p = join(e.name);
+		const p = full(join(e.name));
 		const k = keyOf(root, p);
 		const next = new Map(chosen);
 		if (next.has(k)) next.delete(k);
@@ -82,14 +86,9 @@
 		<button class="btn ghost icon-only" aria-label="Close" onclick={() => (open = false)}><Icon name="x" /></button>
 	</header>
 
-	<div class="panel-strip" role="tablist" aria-label="Location">
-		<button class="panel-tab" role="tab" aria-selected={root === 'me'} onclick={() => ((root = 'me'), (path = ''))}>My files</button>
-		<button class="panel-tab" role="tab" aria-selected={root === 'shared'} onclick={() => ((root = 'shared'), (path = ''))}>Shared</button>
-	</div>
-
 	<div class="bar">
 		<nav class="crumbs" aria-label="Folder">
-			<button class="crumb" onclick={() => (path = '')}>{root === 'me' ? 'My files' : 'Shared'}</button>
+			<button class="crumb" onclick={() => (path = '')}>{hub.project?.name ?? 'Project files'}</button>
 			{#each crumbs as c, i}
 				<span aria-hidden="true">/</span>
 				<button class="crumb" onclick={() => (path = crumbs.slice(0, i + 1).join('/'))}>{c}</button>
@@ -113,7 +112,7 @@
 						<span class="ico folder"><Icon name="folder" size={16} /></span><span class="nm">{e.name}</span><Icon name="right" size={14} />
 					</button>
 				{:else}
-					{@const on = chosen.has(keyOf(root, join(e.name)))}
+					{@const on = chosen.has(keyOf(root, full(join(e.name))))}
 					<label class="row" class:on>
 						<input type="checkbox" checked={on} onchange={() => toggle(e)} />
 						<span class="ico"><Icon name="file" size={16} /></span>

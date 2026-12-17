@@ -264,25 +264,66 @@ async function precompress(dir) {
 	}
 }
 
+// ------------------------------------------------------------------ latest stable release
+/** Resolve the latest stable (non-prerelease) GitHub release of an app. */
+async function latestVersion(app) {
+	const repo = `https://github.com/storytold/${app}`;
+	const cacheKey = join(await cacheRoot(), '_latest', `${app}.json`);
+	let lastErr = null;
+	for (const attempt of [0, 1]) {
+		try {
+			// GitHub's /releases/latest redirects to /releases/tag/vX.Y.Z and skips prereleases.
+			const res = await fetch(`${repo}/releases/latest`, {
+				redirect: 'follow',
+				headers: { 'user-agent': 'agent-hub-artcraft-fetch' },
+				signal: AbortSignal.timeout(60_000)
+			});
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			const tag = res.url.match(/\/releases\/tag\/([^/?#]+)/)?.[1];
+			if (tag) {
+				const ver = decodeURIComponent(tag).replace(/^v/i, '');
+				if (!/^\d+\.\d+/.test(ver)) throw new Error(`unexpected tag ${tag}`);
+				await mkdir(dirname(cacheKey), { recursive: true });
+				await writeFile(cacheKey, JSON.stringify({ app, version: ver, resolvedAt: Date.now() }));
+				return ver;
+			}
+			throw new Error(`could not read release tag from ${res.url}`);
+		} catch (e) {
+			lastErr = e;
+			await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+		}
+	}
+	throw new Error(`could not resolve latest stable release for ${app}: ${lastErr?.message || lastErr}`);
+}
+
 // ------------------------------------------------------------------ per app
-async function installApp(cache, app, ver, web) {
+async function installApp(cache, app, _pinned, web) {
+	// Always resolve the latest stable release (never trust a pinned/stale version).
+	const ver = await latestVersion(app);
+	const cli = join(OUT, 'bin', `${app}-cli`);
+	const icon = join(OUT, 'icons', `${app}.png`);
+	const versionFile = join(OUT, 'bin', `.${app}.version`);
+	const haveVer = existsSync(versionFile) ? (await readFile(versionFile, 'utf8')).trim() : '';
+	if (haveVer === ver && existsSync(cli) && (web !== 'yes' || existsSync(join(OUT, 'web', app, 'index.html')))) {
+		console.log(`  ✓ ${app} ${ver} (already installed, latest stable)`);
+		return;
+	}
 	const base = `https://github.com/storytold/${app}/releases/download/v${ver}`;
 	const dir = join(cache, app, ver);
 	await mkdir(dir, { recursive: true });
 	const sumsFile = join(dir, 'SHA256SUMS.txt');
+	// always refresh SHA256SUMS for a freshly resolved latest version (and drop stale/empty copies)
 	if (!existsSync(sumsFile) || !(await stat(sumsFile)).size) await download(`${base}/SHA256SUMS.txt`, sumsFile);
 	const sums = parseSums(await readFile(sumsFile, 'utf8'));
 
 	const root = `${app}-${ver}-linux-x86_64`;
 	const tgz = await fetchVerified(base, dir, `${root}.tar.gz`, sums);
-	const cli = join(OUT, 'bin', `${app}-cli`);
-	const icon = join(OUT, 'icons', `${app}.png`);
 	await extractFromTarGz(tgz, new Map([[`${root}/bin/${app}-cli`, cli]]));
 	await chmod(cli, 0o755);
 	await extractFromTarGz(tgz, new Map([[`${root}/share/icons/hicolor/128x128/apps/ai.storyteller.${app}.png`, icon]])).catch(() =>
 		rm(icon, { force: true })
 	);
-	await writeFile(join(OUT, 'bin', `.${app}.version`), `${ver}\n`);
+	await writeFile(versionFile, `${ver}\n`);
 
 	if (web === 'yes') {
 		const zip = await fetchVerified(base, dir, `${app}-web-${ver}.zip`, sums);
@@ -291,8 +332,10 @@ async function installApp(cache, app, ver, web) {
 		await extractZip(zip, `${app}-web-${ver}`, target);
 		await writeFile(join(target, '.version'), `${ver}\n`);
 		await precompress(target);
+	} else {
+		await rm(join(OUT, 'web', app), { recursive: true, force: true }).catch(() => {});
 	}
-	console.log(`  ✓ ${app} ${ver}`);
+	console.log(`  ✓ ${app} ${ver} (latest stable)`);
 }
 
 const apps = readFileSync(list, 'utf8')
