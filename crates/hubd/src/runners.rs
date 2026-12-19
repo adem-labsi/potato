@@ -48,19 +48,52 @@ pub struct RunResult {
     pub error: Option<String>,
     /// killed by Stop or by the run timeout
     pub killed: Option<Killed>,
+    /// { model, context, window, output } when the CLI reports it
+    pub usage: Option<Value>,
 }
 
+#[derive(Clone)]
 pub struct Job {
     pub kind: String,
     pub model: String,
+    /// Claude only: low … max, or empty
+    pub effort: String,
+    /// only make a plan, change nothing
+    pub plan: bool,
     pub session: Option<String>,
+    /// continue a copy of the session
+    pub fork: bool,
     pub prompt: String,
     pub system: String,
     pub env: Env,
     pub cancel: CancellationToken,
 }
 
+/// Claude's sign-in is renewed by whichever of its processes needs it first; two at once (a chat and a
+/// background task) make one of them fail before it starts. It works again moments later.
+pub fn auth_clash(r: &RunResult) -> bool {
+    static CLASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)another Claude Code process is refreshing|exited mid-refresh|OAuth session expired and could not be refreshed").unwrap());
+    !r.ok && r.killed.is_none() && r.text.trim().is_empty() && r.error.as_deref().is_some_and(|e| CLASH.is_match(e))
+}
+
+/// Runs the job; Claude is tried again (up to 3 more times) when its sign-in renewal clashed with another run.
 pub async fn run(job: Job, sink: Arc<dyn Sink>) -> RunResult {
+    let mut tries = 0;
+    loop {
+        let r = run_once(job.clone(), sink.clone()).await;
+        if job.kind != "claude" || tries == 3 || !auth_clash(&r) {
+            return r;
+        }
+        tries += 1;
+        eprintln!("[agent-hub] Claude sign-in renewal clashed with another run; trying again ({tries}/3)");
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_secs(10 * tries)) => {}
+            _ = job.cancel.cancelled() => return r,
+        }
+    }
+}
+
+async fn run_once(job: Job, sink: Arc<dyn Sink>) -> RunResult {
     match job.kind.as_str() {
         "claude" => run_claude(job, &*sink).await,
         "freebuff" => run_freebuff(job, &*sink, None).await,
@@ -114,34 +147,68 @@ fn list(v: &Value) -> &[Value] {
 // ---------------------------------------------------------------- Claude Code
 async fn run_claude(job: Job, sink: &dyn Sink) -> RunResult {
     let mut a = args(&[
-        "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
+        "-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
         // without this, thinking blocks arrive empty
         "--settings", r#"{"showThinkingSummaries":true}"#,
     ]);
+    a.extend(if job.plan { args(&["--permission-mode", "plan"]) } else { args(&["--dangerously-skip-permissions"]) });
     let mut opt = |k: &str, v: &str| {
         if !v.is_empty() {
             a.extend([k.to_string(), v.to_string()]);
         }
     };
     opt("--model", &job.model);
+    opt("--effort", &job.effort);
     opt("--resume", job.session.as_deref().unwrap_or(""));
     opt("--append-system-prompt", &job.system);
     opt("--mcp-config", get(&job.env, "AGENT_HUB_MCP_CONFIG").unwrap_or(""));
+    if job.fork && job.session.is_some() {
+        a.push("--fork-session".into());
+    }
     // after `--`, so a message starting with "-" isn't read as an option
     a.extend(["--".to_string(), job.prompt.clone()]);
 
     let mut text = String::new();
     let mut session = job.session.clone();
     let (mut thoughts, mut result_err, mut result_text) = (0, false, String::new());
+    // text of the current block that already arrived piece by piece
+    let mut streamed = String::new();
+    let (mut model, mut context, mut usage) = (String::new(), 0, None);
+    let (mut blocked, mut resets, mut compacted) = (false, None, false);
     let mut on_line = |line: &str| {
         let Some(ev) = parse_json::<Value>(line) else { return };
         if let Some(s) = nonempty_str(&ev["session_id"]) {
             session = Some(s.into());
         }
         let content = list(&ev["message"]["content"]);
-        if ev["type"] == "assistant" {
+        if ev["type"] == "stream_event" {
+            let e = &ev["event"];
+            if truthy(&ev["parent_tool_use_id"]) {
+                return;
+            }
+            if e["type"] == "message_start" {
+                streamed.clear();
+            } else if let (true, Some(t)) = (e["delta"]["type"] == "text_delta", nonempty_str(&e["delta"]["text"])) {
+                let chunk = format!("{}{t}", if text.is_empty() || !streamed.is_empty() { "" } else { "\n\n" });
+                streamed += t;
+                text += &chunk;
+                sink.text(&chunk);
+            }
+        } else if ev["type"] == "rate_limit_event" {
+            let i = &ev["rate_limit_info"];
+            blocked = i["status"] == "rejected" && !truthy(&i["isUsingOverage"]);
+            resets = i["resetsAt"].as_i64().map(|s| s * 1000);
+        } else if ev["subtype"] == "compact_boundary" {
+            compacted = true;
+        } else if ev["type"] == "assistant" {
             // a sub-agent's own words aren't part of the reply; its tool calls are shown as steps
             let sub = truthy(&ev["parent_tool_use_id"]);
+            let m = &ev["message"];
+            if !sub && m["usage"].is_object() && m["model"] != "<synthetic>" {
+                let n = |k: &str| m["usage"][k].as_i64().unwrap_or(0);
+                model = js_str(&m["model"]);
+                context = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens") + n("output_tokens");
+            }
             for c in content {
                 match c["type"].as_str() {
                     Some("thinking") if !sub => {
@@ -153,9 +220,15 @@ async fn run_claude(job: Job, sink: &dyn Sink) -> RunResult {
                     }
                     Some("text") if !sub => {
                         if let Some(t) = nonempty_str(&c["text"]) {
-                            let chunk = format!("{}{t}", if text.is_empty() { "" } else { "\n\n" });
-                            text += &chunk;
-                            sink.text(&chunk);
+                            let chunk = match t.strip_prefix(streamed.as_str()).filter(|_| !streamed.is_empty()) {
+                                Some(rest) => rest.to_string(),
+                                None => format!("{}{t}", if text.is_empty() { "" } else { "\n\n" }),
+                            };
+                            streamed.clear();
+                            if !chunk.is_empty() {
+                                text += &chunk;
+                                sink.text(&chunk);
+                            }
                         }
                     }
                     Some("tool_use") if truthy(&c["id"]) => sink.tool(ToolEv::Start {
@@ -174,7 +247,13 @@ async fn run_claude(job: Job, sink: &dyn Sink) -> RunResult {
             }
         } else if ev["type"] == "result" {
             result_err = truthy(&ev["is_error"]);
-            result_text = js_str(&ev["result"]);
+            let errors: Vec<String> = list(&ev["errors"]).iter().map(js_str).collect();
+            result_text = if ev["result"].is_null() { errors.join("\n") } else { js_str(&ev["result"]) };
+            if !model.is_empty() {
+                let window = ev["modelUsage"][model.as_str()]["contextWindow"].as_i64();
+                let output = ev["usage"]["output_tokens"].as_i64();
+                usage = Some(json!({ "model": model, "context": context, "window": window, "output": output }));
+            }
         }
     };
     let out = proc::run(Spec {
@@ -190,23 +269,95 @@ async fn run_claude(job: Job, sink: &dyn Sink) -> RunResult {
     })
     .await;
 
-    let mut r = RunResult { text, session_id: session, ..Default::default() };
+    let mut r = RunResult { text, session_id: session, usage, ..Default::default() };
     if let Some(k) = out.killed {
         r.killed = Some(k);
         r.error = Some(killed_note(k));
     } else if result_err || out.code != Some(0) {
-        let all = format!("{result_text}\n{}\n{}", out.stderr, if result_err { &out.stdout } else { "" });
-        r.limited = LIMIT.is_match(&all);
-        r.reset_at = parse_reset(&all);
+        // not the whole output: every run reports its rate limits there, reached or not
+        let all = format!("{result_text}\n{}", out.stderr);
+        r.limited = blocked || LIMIT.is_match(&all);
+        r.reset_at = parse_reset(&all).or(resets.filter(|_| blocked));
         r.error = Some(pick(&[&result_text, &out.stderr, &format!("exit code {}", exit_text(out.code))], 2000));
     } else {
         r.ok = true;
+        if r.text.is_empty() && result_text.is_empty() && compacted {
+            result_text = "Conversation summarized to free up context.".into();
+        }
         if r.text.is_empty() && !result_text.is_empty() {
             sink.text(&result_text);
             r.text = result_text;
         }
     }
     r
+}
+
+/// Commands that need Claude's own terminal, change the setup shared by everyone, or that the app does itself.
+const CLAUDE_HIDDEN: &[&str] = &[
+    "clear", "agents", "auto-mode-setup", "autocompact", "color", "config", "output-style", "effort", "fast", "focus",
+    "heapdump", "import", "mcp", "model", "reload-plugins", "reload-skills", "rename", "ultrareview", "usage-credits",
+    "extra-usage", "list-agents", "workflow-launch-exec", "loop", "schedule", "update-config", "fewer-permission-prompts",
+    "claude-approvals", "eval-builder", "plugin-authoring", "design-sync", "doctor", "skill-doctor", "debug",
+    "team-onboarding", "built-in-browser", "chrome-browser", "computer-use", "android-widget-builder",
+    "iphone-widget-builder", "import-memory", "morning",
+];
+
+/// The slash commands an agent knows in a folder: [{ name, description, hint, skill }].
+pub async fn list_commands(kind: &str, cwd: &Path, env: &Env) -> Value {
+    static CACHE: LazyLock<Mutex<HashMap<PathBuf, (i64, Value)>>> = LazyLock::new(Default::default);
+    if kind != "claude" {
+        return shared_skills();
+    }
+    if let Some((at, v)) = lock(&CACHE).get(cwd) {
+        if now_ms() - at < 10 * 60_000 {
+            return v.clone();
+        }
+    }
+    match tokio::time::timeout(Duration::from_secs(40), claude_commands(cwd, env)).await {
+        Ok(Some(v)) => {
+            lock(&CACHE).insert(cwd.into(), (now_ms(), v.clone()));
+            v
+        }
+        _ => shared_skills(),
+    }
+}
+fn shared_skills() -> Value {
+    crate::skills::described().into_iter().map(|(n, d)| json!({ "name": n, "description": d, "hint": "", "skill": true })).collect()
+}
+/// Asks the CLI itself; this starts no conversation and uses no tokens.
+async fn claude_commands(cwd: &Path, env: &Env) -> Option<Value> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let a = args(&["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
+    let mut child = proc::command("claude", &a, cwd, env).stdin(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;
+    let (pid, mut stdin) = (child.id().unwrap_or(0), child.stdin.take()?);
+    let ask = json!({ "type": "control_request", "request_id": "commands", "request": { "subtype": "initialize" } });
+    stdin.write_all(format!("{ask}\n").as_bytes()).await.ok()?;
+    let mut lines = BufReader::new(child.stdout.take()?).lines();
+    let mut found = None;
+    while let Ok(Some(l)) = lines.next_line().await {
+        let Some(ev) = parse_json::<Value>(&l) else { continue };
+        if ev["type"] == "control_response" {
+            found = Some(command_list(&ev["response"]["response"]["commands"]));
+            break;
+        }
+    }
+    proc::group(pid, libc::SIGKILL);
+    let _ = child.wait().await;
+    found.filter(|v| !list(v).is_empty())
+}
+fn command_list(all: &Value) -> Value {
+    list(all)
+        .iter()
+        .filter_map(|c| {
+            let name = nonempty_str(&c["name"])?;
+            if name.starts_with('_') || CLAUDE_HIDDEN.contains(&name) {
+                return None;
+            }
+            let text = nonempty_str(&c["menuDescription"]).or(nonempty_str(&c["description"])).unwrap_or("");
+            Some(json!({ "name": name, "description": head16(text, 300), "hint": js_str(first(c, &["argumentHint"])), "skill": !truthy(&c["builtin"]) }))
+        })
+        .collect()
 }
 
 type Check = (bool, String);
@@ -276,9 +427,15 @@ async fn run_opencode(job: Job, sink: &dyn Sink) -> RunResult {
     let mut a = args(&["run"]);
     a.extend(opencode_flags(&job.env).await);
     a.extend(args(&["--thinking", "--format", "json", "--auto", "-m", &job.model]));
+    if job.plan {
+        a.extend(args(&["--agent", "plan"])); // OpenCode's own read-only agent
+    }
     let session = job.session.clone().filter(|s| !s.is_empty());
     if let Some(s) = &session {
         a.extend(args(&["-s", s]));
+        if job.fork {
+            a.push("--fork".into());
+        }
     }
     // opencode run has no system-prompt flag: introduce the hub at the start of each new session
     let fresh = session.is_none() && !job.system.is_empty();
@@ -837,6 +994,9 @@ async fn check_freebuff(model: &str, env: &Env) -> Check {
     let job = Job {
         kind: "freebuff".into(),
         model: model.into(),
+        effort: String::new(),
+        plan: false,
+        fork: false,
         session: None,
         prompt: "Reply with just: OK".into(),
         system: String::new(),
@@ -854,6 +1014,14 @@ async fn check_freebuff(model: &str, env: &Env) -> Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sign_in_clash_is_retried() {
+        let r = |e: &str, text: &str| RunResult { error: Some(e.into()), text: text.into(), ..Default::default() };
+        assert!(auth_clash(&r("Failed to refresh OAuth token: another Claude Code process is refreshing it or exited mid-refresh.", "")));
+        assert!(!auth_clash(&r("Failed to refresh OAuth token: another Claude Code process is refreshing it", "half a reply")));
+        assert!(!auth_clash(&r("exit code 1", "")));
+    }
 
     #[test]
     fn limits_and_resets() {

@@ -283,7 +283,7 @@ ApplicationWindow {
                     visible: Hub.working.length === 0
                     font.pixelSize: Theme.xs
                     color: Theme.fgMuted
-                    text: !Hub.project ? "Select or create a project" : Hub.active ? "Ready · messages go to " + Hub.active.name : "No agent available: connect and enable one in Chats"
+                    text: !Hub.project ? "Select or create a project" : Hub.agents[Hub.current] ? "Ready · messages go to " + Hub.agents[Hub.current].name : "No agent available: connect and enable one in Chats"
                 }
                 Item { Layout.fillWidth: true }
                 T { visible: Hub.nav.length > 1 && Hub.working.length < 2; text: "Alt+1–" + Hub.nav.length + " pages"; font.pixelSize: Theme.xs; color: Theme.fgMuted }

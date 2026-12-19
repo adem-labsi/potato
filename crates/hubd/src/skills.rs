@@ -16,6 +16,21 @@ pub fn names() -> Vec<String> {
     v
 }
 
+/// Name and description of every shared skill.
+pub fn described() -> Vec<(String, String)> {
+    let text = |n: &String| fs::read_to_string(cfg().skills.join(n).join("SKILL.md")).unwrap_or_default();
+    names().into_iter().map(|n| { let d = description(&text(&n)); (n, d) }).collect()
+}
+/// `description:` in the front matter, also when it is folded over several lines.
+fn description(md: &str) -> String {
+    let mut lines = md.lines().skip(1).take_while(|l| l.trim() != "---").skip_while(|l| !l.starts_with("description:"));
+    let first = lines.next().map_or("", |l| l["description:".len()..].trim());
+    let mut v = vec![if [">", ">-", "|", "|-"].contains(&first) { "" } else { first }];
+    v.extend(lines.take_while(|l| l.starts_with([' ', '\t'])).map(str::trim));
+    let s = v.join(" ");
+    crate::js::head16(s.trim().trim_matches(['"', '\'']), 300).to_string()
+}
+
 /// Link one skill, replacing a symlink that points elsewhere (never touches real folders).
 fn link(target: &Path, at: &Path) {
     if let Ok(m) = at.symlink_metadata() {
@@ -73,4 +88,16 @@ pub fn preamble() -> Vec<String> {
     let mut v = vec![String::new(), "Shared skills available to every agent (load a skill when its description matches the task):".into()];
     v.extend(names.iter().map(|n| format!("- {n}")));
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::description;
+
+    #[test]
+    fn descriptions() {
+        assert_eq!(description("---\nname: a\ndescription: \"Makes it\"\n---\nx"), "Makes it");
+        assert_eq!(description("---\ndescription: >-\n  One\n  two\nname: a\n---\n"), "One two");
+        assert_eq!(description("no front matter"), "");
+    }
 }

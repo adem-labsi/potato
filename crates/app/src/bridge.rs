@@ -43,6 +43,9 @@ pub mod qobject {
         #[cxx_name = "copyMessage"]
         fn copy_message(self: &Backend, agent: &QString, id: &QString);
         #[qinvokable]
+        #[cxx_name = "messageText"]
+        fn message_text(self: &Backend, agent: &QString, id: &QString) -> QString;
+        #[qinvokable]
         #[cxx_name = "clipboardFiles"]
         fn clipboard_files(self: &Backend) -> QString;
         #[qinvokable]
@@ -425,8 +428,11 @@ impl qobject::Backend {
     }
 
     pub fn copy_message(&self, agent: &QString, id: &QString) {
+        self.copy(&self.message_text(agent, id));
+    }
+    pub fn message_text(&self, agent: &QString, id: &QString) -> QString {
         let t = VIEW.lock().unwrap().as_ref().map(|v| v.text(&agent.to_string(), &id.to_string()));
-        self.copy(&q(&t.unwrap_or_default()));
+        q(&t.unwrap_or_default())
     }
 
     pub fn clipboard_files(&self) -> QString {

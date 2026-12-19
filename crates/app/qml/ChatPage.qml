@@ -1,69 +1,74 @@
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import AgentHub
 
-// Agents on the left, a chat per enabled agent, the message box below.
+// Agents on the left; a tab per agent and background task; the message box below.
 RowLayout {
     id: root
     spacing: 0
-    readonly property int cols: Hub.tiles.length <= 1 ? 1 : Hub.tiles.length <= 4 ? 2 : 3
-    readonly property var active: Hub.active
-    readonly property var helpers: Hub.order.map(id => Hub.agents[id]).filter(a => a && a.id !== Hub.activeId && a.enabled && a.connected && !(a.limitedUntil && a.limitedUntil > Hub.now))
-    property alias refPicker: refs
-    property var attached: []
-    property int uploading: 0
-    property bool sending: false
-    readonly property string draftKey: "draft:" + Hub.projectId
-
-    function focusBox() { box.forceActiveFocus() }
-    function attach(urls) {
-        const dir = (Hub.projectPath ? Hub.projectPath + "/.agent-hub/" : "") + "uploads"
-        const day = new Date().toISOString().slice(0, 10)
-        for (const u of urls) {
-            const url = String(u)
-            const name = decodeURIComponent(url.split("/").pop()).replace(/[\/\\]/g, "_") || "file"
-            const path = dir + "/" + day + "/" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36) + "-" + name
-            uploading++
-            Hub.later(Hub.backend.attach(url, path, Hub.projectId), r => {
-                uploading--
-                if (r.error || !r.ok)
-                    Hub.notice = "Upload of " + name + " failed: " + (r.error || "the hub refused it")
-                else
-                    attached = [...attached, { root: "me", path: path, name: name, size: r.size || 0 }]
-            })
-        }
+    readonly property var shown: Hub.split ? Hub.tabs : Hub.tabs.filter(id => id === Hub.current)
+    /// side by side: columns on a strip that scrolls sideways (like the niri window manager), each with its own width
+    readonly property var sizes: [1 / 3, 1 / 2, 2 / 3, 1]
+    property var widths: ({})
+    readonly property int gap: 8
+    function sizeOf(id) { return widths[id] === undefined ? 1 / 2 : widths[id] }
+    function colWidth(id) { return Math.max(340, Math.round((strip.width - 2 * gap) * sizeOf(id) - (sizeOf(id) < 1 ? gap / 2 : 0))) }
+    function resize(id, d) {
+        const i = sizes.indexOf(sizeOf(id))
+        const w = Object.assign({}, widths)
+        w[id] = sizes[(i + d + sizes.length) % sizes.length]
+        widths = w
+        Qt.callLater(reveal)
     }
-    function addRefs(files) {
-        const have = attached.map(f => f.root + ":" + f.path)
-        attached = [...attached, ...files.filter(f => !have.includes(f.root + ":" + f.path))]
-        focusBox()
+    function sizeLabel(id) { return ["⅓", "½", "⅔", "Full"][sizes.indexOf(sizeOf(id))] }
+    /// focus the column to the left (-1) or right (1)
+    function move(d) {
+        const i = Hub.tabs.indexOf(Hub.current)
+        if (i >= 0 && Hub.tabs[i + d])
+            Hub.show(Hub.tabs[i + d])
     }
-    function send() {
-        const text = box.text.trim()
-        if ((!text && !attached.length) || sending || uploading || !active || active.busy)
+    /// scrolls just enough to show the focused column whole
+    function reveal() {
+        if (!Hub.split)
             return
-        sending = true
-        Hub.act({ action: "send", text: text, files: attached.map(f => ({ root: f.root, path: f.path })), projectId: Hub.projectId }, r => {
-            sending = false
-            if (r.ok) {
-                box.text = ""
-                attached = []
-            }
-            focusBox()
-        })
+        let x = gap
+        for (const id of Hub.tabs) {
+            if (id === Hub.current)
+                break
+            x += colWidth(id) + gap
+        }
+        const w = colWidth(Hub.current), max = Math.max(0, strip.contentWidth - strip.width)
+        let to = strip.contentX
+        if (x - gap < to)
+            to = x - gap
+        else if (x + w + gap > to + strip.width)
+            to = x + w + gap - strip.width
+        slide.to = Math.max(0, Math.min(max, to))
+        slide.restart()
     }
+    function scrollBy(dx) {
+        slide.stop()
+        strip.contentX = Math.max(0, Math.min(Math.max(0, strip.contentWidth - strip.width), strip.contentX + dx))
+    }
+    Connections {
+        target: Hub
+        function onCurrentChanged() { Qt.callLater(root.reveal) }
+        function onSplitChanged() { Qt.callLater(root.reveal) }
+    }
+    Shortcut { sequences: ["Ctrl+Alt+Left"]; enabled: Hub.split; onActivated: root.move(-1) }
+    Shortcut { sequences: ["Ctrl+Alt+Right"]; enabled: Hub.split; onActivated: root.move(1) }
+    Shortcut { sequences: ["Ctrl+Alt+R"]; enabled: Hub.split; onActivated: root.resize(Hub.current, 1) }
+    Shortcut { sequences: ["Ctrl+Alt+F"]; enabled: Hub.split; onActivated: { const w = Object.assign({}, root.widths); w[Hub.current] = root.sizeOf(Hub.current) === 1 ? 1 / 2 : 1; root.widths = w; Qt.callLater(root.reveal) } }
+    property alias refPicker: composer.refPicker
+    property alias composer: composer
 
-    FileDialog {
-        id: picker
-        title: "Attach files"
-        fileMode: FileDialog.OpenFiles
-        onAccepted: root.attach(selectedFiles)
-    }
-    RefPicker {
-        id: refs
-        onPicked: files => root.addRefs(files)
+    function focusBox() { composer.slash() }
+
+    History { id: past }
+    Connections {
+        target: Hub
+        function onEditAsked(text) { text ? composer.write(text) : composer.focusBox() }
     }
 
     Rectangle {
@@ -150,26 +155,93 @@ RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Rectangle {
+            visible: Hub.tabs.length > 1
+            Layout.fillWidth: true
+            implicitHeight: 32
+            color: Theme.strip
+            RowLayout {
+                anchors.fill: parent
+                anchors.rightMargin: 6
+                spacing: 0
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    orientation: ListView.Horizontal
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: Hub.tabs
+                    delegate: ChatTab {
+                        required property string modelData
+                        agentId: modelData
+                    }
+                }
+                Btn {
+                    small: true
+                    ghost: true
+                    iconName: "split"
+                    text: Hub.split ? "One chat" : "Side by side"
+                    tip: Hub.split ? "Show only the selected chat" : "Chats as columns you scroll through sideways: Shift+wheel or a sideways swipe scrolls, Ctrl+Alt+←/→ moves between them, Ctrl+Alt+R changes the width"
+                    onClicked: Hub.split = !Hub.split
+                }
+            }
+        }
+        Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             color: Theme.bg
-            GridLayout {
+            ChatPane {
+                visible: !Hub.split && Hub.tabs.length > 0
                 anchors.fill: parent
-                anchors.margins: 3
-                columns: root.cols
-                rowSpacing: 3
-                columnSpacing: 3
-                uniformCellWidths: true
-                uniformCellHeights: true
-                Repeater {
-                    model: Hub.tiles
-                    ChatPane {
-                        required property string modelData
-                        agentId: modelData
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
+                agentId: Hub.split ? "" : Hub.current
+                onPastChats: past.show(agentId)
+            }
+            Flickable {
+                id: strip
+                objectName: "strip"
+                visible: Hub.split
+                anchors.fill: parent
+                contentWidth: lane.width
+                contentHeight: height
+                flickableDirection: Flickable.HorizontalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                // dragging would fight text selection; the wheel, a swipe and the keys scroll instead
+                interactive: false
+                clip: true
+                onWidthChanged: Qt.callLater(root.reveal)
+                ScrollBar.horizontal: Bar {}
+                NumberAnimation { id: slide; target: strip; property: "contentX"; duration: 240; easing.type: Easing.OutCubic }
+                Row {
+                    id: lane
+                    padding: root.gap
+                    spacing: root.gap
+                    height: strip.height
+                    Repeater {
+                        model: Hub.split ? Hub.tabs : []
+                        ChatPane {
+                            required property string modelData
+                            agentId: modelData
+                            framed: true
+                            width: root.colWidth(modelData)
+                            height: lane.height - 2 * root.gap
+                            sizeLabel: root.sizeLabel(modelData)
+                            onResize: d => { Hub.show(modelData); root.resize(modelData, d) }
+                            onPastChats: past.show(modelData)
+                        }
                     }
                 }
+            }
+            // sideways swipes, and Shift with the wheel, move the strip; the plain wheel still scrolls each chat
+            WheelHandler {
+                enabled: Hub.split
+                orientation: Qt.Horizontal
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: e => root.scrollBy(-(e.pixelDelta.x || e.angleDelta.x / 2))
+            }
+            WheelHandler {
+                enabled: Hub.split
+                acceptedModifiers: Qt.ShiftModifier
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: e => root.scrollBy(-(e.pixelDelta.y || e.angleDelta.y / 2) * 1.5)
             }
             Column {
                 visible: Hub.tiles.length === 0
@@ -195,201 +267,11 @@ RowLayout {
             }
         }
 
-        Rectangle {
+        Composer {
             id: composer
             Layout.fillWidth: true
-            implicitHeight: form.implicitHeight + 20
-            color: Theme.surface
-            Rectangle { width: parent.width; height: 1; color: Theme.line }
-            Rectangle {
-                visible: drop.containsDrag
-                anchors.fill: parent
-                anchors.margins: 3
-                color: Theme.fade(Theme.select, 0.12)
-                border.color: Theme.select
-                border.width: 2
-                radius: 5
-                z: 2
-                T { anchors.centerIn: parent; text: "Drop files to attach them"; font.weight: Font.DemiBold }
-            }
-            DropArea {
-                id: drop
-                anchors.fill: parent
-                keys: ["text/uri-list"]
-                onDropped: e => {
-                    root.attach(e.urls.filter(u => String(u).startsWith("file:")))
-                    e.accept(Qt.CopyAction)
-                }
-            }
-            ColumnLayout {
-                id: form
-                x: 12
-                y: 8
-                width: parent.width - 24
-                spacing: 6
-                RowLayout {
-                    spacing: 4
-                    T {
-                        visible: !root.active
-                        text: "No available agent"
-                        color: Theme.warn
-                        font.pixelSize: Theme.xs
-                    }
-                    T {
-                        visible: !!root.active
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
-                        textFormat: Text.StyledText
-                        font.pixelSize: Theme.xs
-                        color: Theme.fgMuted
-                        function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;") }
-                        text: root.active ? "To <font color='#ededed'>" + esc(root.active.name) + "</font>"
-                            + (Hub.teamMode && root.helpers.length ? "<font color='#7992f0'> · leads, with " + esc(root.helpers.map(h => h.name).join(", ")) + "</font>" : "")
-                            + (root.active.busy ? "<font color='#6f9bff'> · still answering</font>" : "") : ""
-                    }
-                    Item { Layout.fillWidth: !root.active }
-                    T {
-                        visible: composer.width > 620
-                        text: "Enter send · Shift+Enter newline · /ref files · / focus"
-                        font.pixelSize: Theme.xs
-                        color: Theme.fgMuted
-                    }
-                }
-                Flow {
-                    visible: root.attached.length > 0 || root.uploading > 0
-                    Layout.fillWidth: true
-                    spacing: 4
-                    Repeater {
-                        model: root.attached
-                        Rectangle {
-                            id: tag
-                            required property var modelData
-                            required property int index
-                            width: Math.min(280, tagRow.implicitWidth + 10)
-                            height: 26
-                            radius: 13
-                            color: Theme.card
-                            border.color: Theme.lineStrong
-                            RowLayout {
-                                id: tagRow
-                                x: 8
-                                width: parent.width - 10
-                                height: parent.height
-                                spacing: 6
-                                Icon { name: /(^|\/)uploads\//.test(tag.modelData.path) ? "file" : "folder"; size: 13; color: Theme.fg2 }
-                                T { text: tag.modelData.name; elide: Text.ElideMiddle; font.pixelSize: Theme.xs; Layout.fillWidth: true; Layout.maximumWidth: 180 }
-                                T { text: Hub.size(tag.modelData.size); font.pixelSize: Theme.xs; color: Theme.fgMuted }
-                                Btn {
-                                    small: true
-                                    ghost: true
-                                    iconOnly: true
-                                    iconName: "x"
-                                    iconSize: 12
-                                    text: "Remove " + tag.modelData.name
-                                    onClicked: root.attached = root.attached.filter((f, i) => i !== tag.index)
-                                }
-                            }
-                        }
-                    }
-                    Row {
-                        visible: root.uploading > 0
-                        height: 26
-                        spacing: 6
-                        Spinner { anchors.verticalCenter: parent.verticalCenter }
-                        T { text: "Uploading " + root.uploading + "…"; font.pixelSize: Theme.xs; color: Theme.info; anchors.verticalCenter: parent.verticalCenter }
-                    }
-                }
-                RowLayout {
-                    spacing: 8
-                    Btn {
-                        iconOnly: true
-                        iconName: "upload"
-                        text: "Attach files (or drop / paste them)"
-                        implicitHeight: 44
-                        Layout.alignment: Qt.AlignBottom
-                        onClicked: picker.open()
-                    }
-                    Btn {
-                        iconOnly: true
-                        iconName: "folder"
-                        text: "Reference files from this project (type /ref)"
-                        implicitHeight: 44
-                        Layout.alignment: Qt.AlignBottom
-                        onClicked: refs.open()
-                    }
-                    ScrollView {
-                        id: boxScroll
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.max(44, Math.min(root.height * 0.3, box.implicitHeight))
-                        ScrollBar.vertical: Bar {
-                            parent: boxScroll
-                            x: boxScroll.width - width
-                            height: boxScroll.height
-                        }
-                        TextArea {
-                            id: box
-                            objectName: "composer"
-                            wrapMode: TextEdit.Wrap
-                            color: Theme.fg
-                            font.family: Theme.sans
-                            font.pixelSize: Theme.md
-                            selectByMouse: true
-                            selectionColor: Theme.select
-                            selectedTextColor: "#ffffff"
-                            leftPadding: 9
-                            rightPadding: 12
-                            topPadding: 6
-                            bottomPadding: 6
-                            placeholderTextColor: Theme.fgMuted
-                            placeholderText: root.active ? "Message " + root.active.name + "…" : "Enable and connect an agent to start"
-                            Accessible.name: placeholderText
-                            background: Rectangle {
-                                radius: 4
-                                color: Theme.input
-                                border.width: box.activeFocus ? 2 : 1
-                                border.color: box.activeFocus ? Theme.select : Theme.lineStrong
-                            }
-                            Component.onCompleted: {
-                                text = Hub.openSteps[root.draftKey] || ""
-                                cursorPosition = length
-                                forceActiveFocus()
-                            }
-                            onTextChanged: {
-                                // "/ref" opens the file picker
-                                const m = /(^|\s)\/ref$/.exec(text)
-                                if (m) {
-                                    text = text.slice(0, -4)
-                                    cursorPosition = length
-                                    refs.open()
-                                }
-                                Hub.openSteps[root.draftKey] = text
-                            }
-                            Keys.onPressed: e => {
-                                if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
-                                    e.accepted = true
-                                    root.send()
-                                } else if (e.matches(StandardKey.Paste)) {
-                                    const files = Hub.backend.clipboardFiles()
-                                    if (files) {
-                                        e.accepted = true
-                                        root.attach(files.split("\n"))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Btn {
-                        primary: true
-                        iconOnly: true
-                        iconName: "send"
-                        text: "Send message"
-                        implicitHeight: 44
-                        Layout.alignment: Qt.AlignBottom
-                        enabled: !!root.active && !root.active.busy && (box.text.trim() !== "" || root.attached.length > 0) && !root.sending && !root.uploading
-                        onClicked: root.send()
-                    }
-                }
-            }
+            room: root.height
+            onPastChats: past.show(Hub.current)
         }
     }
 }

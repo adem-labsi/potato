@@ -113,10 +113,10 @@ impl Client {
     /// Status and JSON body; network problems come back as status 0.
     pub fn json(&self, method: &str, path: &str, body: &str) -> (u16, Value) {
         let url = format!("{}{path}", self.server());
-        let r = if method == "POST" {
-            self.headers(self.http.post(url)).header("content-type", "application/json").send(body)
-        } else {
-            self.headers(self.http.get(url)).call()
+        let r = match method {
+            "POST" => self.headers(self.http.post(url)).header("content-type", "application/json").send(body),
+            "DELETE" => self.headers(self.http.delete(url)).call(),
+            _ => self.headers(self.http.get(url)).call(),
         };
         match r {
             Ok(r) => {

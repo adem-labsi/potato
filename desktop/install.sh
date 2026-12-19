@@ -20,8 +20,11 @@ fi
 [ "${RECREATE:-0}" = 1 ] && podman rm -f "$NAME" >/dev/null 2>&1 || true
 if ! podman container exists "$NAME"; then
 	mkdir -p workspace shared scratchpad users
+	# with nvidia-container-toolkit set up, Blender in the hub renders on the NVIDIA GPU
+	GPU=()
+	if nvidia-ctk cdi list 2>/dev/null | grep -qx 'nvidia.com/gpu=all'; then GPU=(--device nvidia.com/gpu=all); fi
 	# same settings as run.sh; only reachable from this computer
-	podman create --name "$NAME" --userns=keep-id:uid=1000,gid=1000 \
+	podman create --name "$NAME" --userns=keep-id:uid=1000,gid=1000 "${GPU[@]}" \
 		-p "127.0.0.1:$PORT:3000" -e ORIGIN="http://localhost:$PORT" \
 		-v "$NAME-data":/data \
 		-v "$NAME-claude":/home/node/.claude \

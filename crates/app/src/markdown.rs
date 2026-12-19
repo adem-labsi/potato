@@ -173,7 +173,7 @@ pub fn blocks(text: &str, me: &str) -> Vec<Value> {
                     if let Some((src, alt)) = image.take() {
                         match safe_href(&src, me) {
                             // the user's own pictures are shown; remote ones stay links (nothing is fetched)
-                            Some(h) if h.starts_with("hub:") && o.link.is_empty() && table.is_empty() => {
+                            Some(h) if (h.starts_with("hub:me:") || h.starts_with("hub:shared:")) && o.link.is_empty() && table.is_empty() => {
                                 o.flush();
                                 o.push(json!({"t": "img", "src": h, "alt": alt}));
                             }

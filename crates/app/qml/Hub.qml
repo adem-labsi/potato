@@ -19,6 +19,17 @@ QtObject {
     property var skills: []
     property var me: ({ username: "", role: "user" })
     property string activeId: ""
+    /// background tasks of the project, oldest first, as `<agent>~<id>`; they are in `agents` too
+    property var tasks: []
+    readonly property var tabs: [...tiles, ...tasks]
+    /// the chat the user picked; empty follows the agent that is first in line
+    property string tab: ""
+    readonly property string current: tabs.includes(tab) ? tab : activeId || tiles[0] || ""
+    /// all chats next to each other instead of one over the whole width
+    property bool split: false
+    /// slash commands by "project/agent", and Claude's models
+    property var commands: ({})
+    property var models: []
     property string projectId: ""
     property bool teamMode: false
     property var apps: []
@@ -33,7 +44,7 @@ QtObject {
     readonly property var active: activeId ? agents[activeId] || null : null
     readonly property var project: projects.find(p => p.id === projectId) || null
     readonly property string projectPath: pathOf(project)
-    readonly property var working: order.filter(id => agents[id] && agents[id].activity)
+    readonly property var working: [...order, ...tasks].filter(id => agents[id] && agents[id].activity)
 
     /// per agent: ListModel of messages { mid, meta, rows: [{ t, row }] }
     property var chats: ({})
@@ -64,6 +75,8 @@ QtObject {
     signal promptAsked(string title, string value, var then)
     signal viewerAsked(var images, int index)
     signal raiseAsked()
+    /// put this text in the message box
+    signal editAsked(string text)
 
     function pathOf(p) { return p && !p.personal ? "projects/" + p.slug : "" }
 
@@ -85,6 +98,53 @@ QtObject {
     }
     function confirm(text, yes, then, danger) { confirmAsked(text, yes, !!danger, then) }
     function prompt(title, value, then) { promptAsked(title, value, then) }
+
+    function show(id) { tab = id === activeId ? "" : id }
+    function toBackground(id) {
+        act({ action: "background", id: id }, r => {
+            if (r.ok)
+                saved("Moved to the background. You can keep chatting here.")
+        })
+    }
+    function loadCommands() {
+        const id = current.split("~")[0], key = projectId + "/" + id
+        if (!agents[id] || !projectId || commands[key])
+            return
+        commands[key] = []
+        request("POST", "/api/action", { action: "commands", id: id }, r => {
+            const all = Object.assign({}, commands)
+            if (r.commands)
+                all[key] = r.commands
+            else
+                delete all[key] // ask again next time
+            commands = all
+        })
+        if (agents[id].kind === "claude" && !models.length)
+            request("POST", "/api/action", { action: "models", id: id }, r => models = r.models || [])
+    }
+    /// ids of the user's own messages, newest first
+    function mine(id) {
+        const c = chatOf(id), out = []
+        for (let i = c.count - 1; i >= 0; i--) {
+            const m = JSON.parse(c.get(i).meta)
+            if (m.role === "user" && !m.from)
+                out.push(c.get(i).mid)
+        }
+        return out
+    }
+    function lastOf(id, role) {
+        const c = chatOf(id)
+        for (let i = c.count - 1; i >= 0; i--)
+            if (JSON.parse(c.get(i).meta).role === role)
+                return c.get(i)
+        return null
+    }
+    function retry(id) {
+        const last = mine(id)[0], c = chatOf(id)
+        for (let i = 0; last && i < c.count; i++)
+            if (c.get(i).mid === last)
+                act({ action: "send", agentId: id, projectId: projectId, queue: true, text: backend.messageText(id, last), files: (JSON.parse(c.get(i).meta).files || []).map(f => ({ root: f.root, path: f.path })) })
+    }
 
     function selectProject(id, then) {
         act({ action: "projectSetActive", id: id }, r => {
@@ -155,7 +215,12 @@ QtObject {
             hub[name] = value
     }
     function setView(s) {
+        if (projectId === (s.activeProjectId || ""))
+            for (const id of tasks)
+                if (agents[id] && agents[id].busy && s.agents[id] && !s.agents[id].busy)
+                    saved((s.agents[id].failed ? "Background task failed: " : "Background task finished: ") + s.agents[id].task)
         agents = s.agents
+        keep("tasks", Object.keys(s.agents).filter(id => s.agents[id].task))
         keep("order", s.order.filter(id => s.agents[id]))
         keep("tiles", order.filter(id => s.agents[id].enabled))
         keep("projects", s.projects)
@@ -216,7 +281,7 @@ QtObject {
     property Timer clock: Timer {
         interval: 1000
         repeat: true
-        running: hub.order.some(id => hub.agents[id] && (hub.agents[id].busy || hub.agents[id].activity || hub.agents[id].limitedUntil))
+        running: Object.keys(hub.agents).some(id => hub.agents[id] && (hub.agents[id].busy || hub.agents[id].activity || hub.agents[id].limitedUntil))
         triggeredOnStart: true
         onTriggered: hub.now = Date.now()
     }
@@ -282,10 +347,24 @@ QtObject {
         const name = path.split("/").pop()
         later(backend.fetch(rawPath(root, path) + "&download", name, false), r => r.error ? notice = r.error : saved("Saved to " + r.path))
     }
-    /// Link in a message: the web, or a hub file as hub:<root>:<encoded path>
+    /// A short path an agent wrote (`look/photo.png`): the project's file whose path ends with it, newest first
+    function findInProject(rel, then) {
+        const base = projectPath ? projectPath + "/" : ""
+        request("GET", "/api/files?search=" + enc(rel.includes("/") ? rel : rel.split("/").pop()), null, r => {
+            const files = (r && r.files) || []
+            const hit = files.find(f => f.path === base + rel) || files.find(f => f.path.endsWith("/" + rel))
+            if (hit)
+                then(hit.path)
+            else
+                notice = r && r.error ? r.error : "Couldn't find " + rel + " in this project"
+        })
+    }
+    /// Link in a message: the web, or a hub file as hub:<root>:<encoded path> (root `rel`: found in the project)
     function openLink(href) {
-        const m = /^hub:(me|shared):(.*)$/.exec(href)
-        if (m)
+        const m = /^hub:(me|shared|rel):(.*)$/.exec(href)
+        if (m && m[1] === "rel")
+            findInProject(decodeURIComponent(m[2]), path => openFile("me", path))
+        else if (m)
             openFile(m[1], decodeURIComponent(m[2]))
         else
             openWeb(href)

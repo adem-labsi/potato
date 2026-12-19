@@ -88,6 +88,12 @@ pub struct ChatMessage {
     pub questions: Option<Vec<Question>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<bool>,
+    /// "plan": the agent only made a plan
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// model and token use of this turn: { model, context, window, output }
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Value>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -99,6 +105,37 @@ pub struct Conversation {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub session_id: Option<String>,
+    #[serde(default)]
+    pub options: ChatOptions,
+    /// the session belongs to another chat too: the next turn continues a copy of it
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fork: bool,
+    /// messages waiting for the agent to finish
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<Queued>,
+    /// of a background task or an earlier chat
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Queued {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub files: Vec<FileRef>,
+}
+
+/// How the agent works in one chat; empty means the agent's own setting.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct ChatOptions {
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+    /// "plan" or empty
+    #[serde(default)]
+    pub mode: String,
 }
 
 #[derive(Serialize, Clone, Debug)]

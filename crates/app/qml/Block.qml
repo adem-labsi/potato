@@ -8,21 +8,48 @@ Item {
     property var b
     property real indent: (b.ind || 0) * 20
     property real quote: (b.quote || 0) * 13
-    implicitHeight: loader.y + loader.height
-    readonly property real inner: width - indent - quote
+    // the final result or a plan: coloured, with a bar that runs through all its blocks
+    readonly property bool toned: b.tone === "final" || b.tone === "plan"
+    readonly property color tone: b.tone === "plan" ? Theme.planTone : Theme.finalTone
+    readonly property real padLeft: toned ? 14 : 0
+    readonly property real padTop: toned && b.first ? (b.label ? 24 : 4) : 0
+    implicitHeight: loader.y + loader.height + (toned && b.last ? 5 : 0)
+    readonly property real inner: width - indent - quote - padLeft - (toned ? 12 : 0)
+
+    Rectangle {
+        visible: root.toned
+        y: root.b.first ? 0 : -4
+        width: parent.width
+        height: parent.height + (root.b.first ? 0 : 4) + (root.b.last ? 0 : 4)
+        topLeftRadius: root.b.first ? 6 : 0
+        topRightRadius: root.b.first ? 6 : 0
+        bottomLeftRadius: root.b.last ? 6 : 0
+        bottomRightRadius: root.b.last ? 6 : 0
+        color: Theme.mix(root.tone, Theme.bg, 0.08)
+        Rectangle { width: 3; height: parent.height; color: root.tone }
+        T {
+            visible: text !== ""
+            x: 14
+            y: 6
+            text: root.b.label || ""
+            font.pixelSize: 11
+            font.weight: Font.DemiBold
+            color: root.tone
+        }
+    }
 
     T {
         visible: !!root.b.mark
         text: root.b.mark || ""
         color: Theme.fg2
-        x: root.quote + root.indent - 6 - width
+        x: root.padLeft + root.quote + root.indent - 6 - width
         y: loader.y + (root.b.mark === "•" ? -1 : 0)
     }
     Repeater {
         model: root.b.quote || 0
         Rectangle {
             required property int index
-            x: index * 13
+            x: root.padLeft + index * 13
             width: 3
             height: root.height
             color: Theme.lineStrong
@@ -30,10 +57,10 @@ Item {
     }
     Loader {
         id: loader
-        x: root.indent + root.quote
-        y: root.b.t === "h" ? 6 : 0
+        x: root.padLeft + root.indent + root.quote
+        y: root.padTop + (root.b.t === "h" ? 6 : 0)
         width: root.inner
-        sourceComponent: ({ p: para, h: head, code: code, table: table, img: picture, hr: rule, steps: steps, thinking: thinking })[root.b.t] || null
+        sourceComponent: ({ p: para, h: head, code: code, table: table, img: picture, hr: rule, steps: steps, thinking: thinking, agent: agent })[root.b.t] || null
     }
 
     Component {
@@ -66,6 +93,15 @@ Item {
     Component {
         id: steps
         Steps { b: root.b }
+    }
+    Component {
+        id: agent
+        // loaded by address: the two types contain each other
+        Loader {
+            width: root.inner
+            source: "AgentReply.qml"
+            onLoaded: item.b = Qt.binding(() => root.b)
+        }
     }
     Component {
         id: thinking
@@ -236,8 +272,9 @@ Item {
                                     text: cell.c.html
                                     font.weight: line.index === 0 ? Font.DemiBold : Font.Normal
                                     horizontalAlignment: cell.c.align === "right" ? TextEdit.AlignRight : cell.c.align === "center" ? TextEdit.AlignHCenter : TextEdit.AlignLeft
-                                    onImplicitHeightChanged: line.remeasure()
-                                    Component.onCompleted: line.remeasure()
+                                    // later: the heights of all cells have settled by then
+                                    onImplicitHeightChanged: Qt.callLater(line.remeasure)
+                                    Component.onCompleted: Qt.callLater(line.remeasure)
                                 }
                                 readonly property real want: cellText.implicitHeight + 8
                             }

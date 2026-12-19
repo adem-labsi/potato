@@ -7,7 +7,9 @@ pub use lucide_icons::LUCIDE_FONT_BYTES as FONT;
 pub fn glyphs() -> Value {
     let all = [
         ("alert", Icon::CircleAlert),
+        ("arrowup", Icon::ArrowUp),
         ("back", Icon::ArrowLeft),
+        ("background", Icon::Layers),
         ("bot", Icon::Bot),
         ("check", Icon::Check),
         ("clock", Icon::Clock),
@@ -20,6 +22,7 @@ pub fn glyphs() -> Value {
         ("file", Icon::File),
         ("film", Icon::Film),
         ("folder", Icon::Folder),
+        ("history", Icon::History),
         ("image", Icon::Image),
         ("key", Icon::Key),
         ("left", Icon::ChevronLeft),
@@ -37,6 +40,9 @@ pub fn glyphs() -> Value {
         ("send", Icon::Send),
         ("settings", Icon::Settings2),
         ("shield", Icon::Shield),
+        ("slash", Icon::Slash),
+        ("split", Icon::Columns2),
+        ("stop", Icon::Square),
         ("trash", Icon::Trash),
         ("up", Icon::ChevronUp),
         ("upload", Icon::Upload),

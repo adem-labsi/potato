@@ -115,8 +115,11 @@ podman)
 	artcraft_source podman localhost/agent-hub:latest
 	podman build "${ART_BUILD[@]}" -t localhost/agent-hub:latest -f Containerfile .
 	podman rm -f "$NAME" >/dev/null 2>&1 || true
+	# with nvidia-container-toolkit set up, Blender renders on the NVIDIA GPU
+	GPU=()
+	if nvidia-ctk cdi list 2>/dev/null | grep -qx 'nvidia.com/gpu=all'; then GPU=(--device nvidia.com/gpu=all); fi
 	# keep-id: files the container writes in the bind mounts belong to you on the host
-	podman run -d --name "$NAME" --userns=keep-id:uid=1000,gid=1000 \
+	podman run -d --name "$NAME" --userns=keep-id:uid=1000,gid=1000 "${GPU[@]}" \
 		-p "$BIND:$PORT:3000" "${ENV_ARGS[@]}" "${VOLUMES[@]}" --restart unless-stopped \
 		localhost/agent-hub:latest >/dev/null
 	summary

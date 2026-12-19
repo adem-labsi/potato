@@ -59,6 +59,16 @@ Rectangle {
         else
             Hub.openFile("me", full(join(e.name)))
     }
+    function remove(e) {
+        const at = full(join(e.name)), project = Hub.projectId
+        Hub.confirm(e.dir ? "Delete the folder “" + e.name + "” and everything in it? This cannot be undone." : "Delete “" + e.name + "”? This cannot be undone.", "Delete", () => {
+            Hub.request("DELETE", "/api/files?root=me&project=" + Hub.enc(project) + "&path=" + Hub.enc(at), null, r => {
+                if (r.error)
+                    Hub.notice = r.error
+                load()
+            })
+        }, true)
+    }
     function upload(urls) {
         const files = urls.map(String).filter(u => u.startsWith("file:"))
         if (files.length)
@@ -164,7 +174,7 @@ Rectangle {
             readonly property bool narrow: width < 620
             readonly property int sizeW: 70
             readonly property int dateW: narrow ? 0 : 110
-            readonly property int actW: narrow ? 100 : 250
+            readonly property int actW: narrow ? 132 : 282
             component Head: T {
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
@@ -210,6 +220,7 @@ Rectangle {
                     Accessible.name: e.name
                     function hit() { e.up ? root.path = root.path.split("/").slice(0, -1).join("/") : root.openEntry(e) }
                     Keys.onReturnPressed: hit()
+                    Keys.onDeletePressed: if (!e.up) root.remove(e)
                     HoverHandler { id: hover }
                     MouseArea {
                         anchors.fill: parent
@@ -266,6 +277,7 @@ Rectangle {
                                     onClicked: Hub.openInApp(row.app, "me", root.full(root.join(row.e.name)))
                                 }
                                 Btn { visible: !row.e.dir; small: true; ghost: true; iconOnly: true; iconName: "download"; text: "Download " + row.e.name; onClicked: Hub.download("me", root.full(root.join(row.e.name))) }
+                                Btn { visible: !row.e.up; small: true; ghost: true; iconOnly: true; iconName: "trash"; text: "Delete " + row.e.name; onClicked: root.remove(row.e) }
                                 Icon { visible: !!row.e.dir && !row.e.up; name: "right"; size: 14; height: 24; color: Theme.fgMuted }
                             }
                         }

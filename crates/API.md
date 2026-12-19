@@ -16,8 +16,10 @@ Errors: non-2xx with `{"error": "..."}`. Signed-out requests get 401. State type
 | `POST /api/action` `{action,…}` | unchanged names, arguments and replies; also agents with `x-agent-hub-token` (agents, relay, relayResult, ask) |
 | `GET /api/apps` | `{apps}`; AppStatus gains `primary: string[]`, the extensions it's the default app for |
 | `GET /api/files?root=me&path=` / `&find=ext,ext` | unchanged |
+| `DELETE /api/files?path=[&project=]` | deletes a file, or a folder with its content; the project's own folder is refused |
 | `GET/PUT /api/files/raw?root=me&path=[&project=][&download]` | unchanged, plus HTTP Range on GET (video) |
 | `POST /api/account/password` `{current,next,confirm}` | `{ok:"message"}` and a fresh cookie |
+| `GET /api/files?search=text` | `{files:[{path,size,mtime}]}`: up to 20 files of the project whose path contains the text, best first |
 | `GET /api/users` (admin) | `{users:[{username,role,createdAt,lastLogin,messages,storage:{bytes,files}}]}` |
 | `POST /api/users` (admin) `{op:"create"\|"password"\|"role"\|"delete",username,password?,role?}` | `{ok:"message"}` |
 | `GET /api/connectors/start?id=`, `/api/connectors/callback` | unchanged (admin) |
@@ -25,3 +27,19 @@ Errors: non-2xx with `{"error": "..."}`. Signed-out requests get 401. State type
 
 Programs in the image: `hubd`, `agent-hub` (agents' CLI), `blender-mcp` (stdio MCP server; hubd writes its
 path into MCP configs, found with `BLENDER_MCP_BIN`, then next to hubd, then on PATH), `hub-fetch artcraft|blender`.
+
+## Chat actions (`POST /api/action`)
+
+Agents in the state have `options {model,effort,mode}` and `queue [{id,text,files}]`. Background tasks of the selected
+project are in `agents` too, as `<agent>~<task>` with `task` (title) and `failed`; their ids work wherever an agent id does.
+Replies may have `mode: "plan"` and `run {model,context,window,output}` (tokens).
+
+| action | |
+|---|---|
+| `send {text,files,projectId,agentId?}` | to the active agent, or to `agentId`. Busy: refused (409), or with `queue:true` it waits, with `force:true` it interrupts. `background:true` starts a task with a copy of the session. Reply `{agentId,queued}` |
+| `queueSend` / `queueRemove {id,item}` | send the waiting messages now (interrupts) / take one back: `{text,files}`. Waiting messages always go out together, as one message in the order written. After Stop or an error they stay until sent |
+| `background {id}` | move the running turn out of the chat into a task: `{agentId}`. Not for Freebuff |
+| `taskClose` / `taskOpen {id}` | finished task → past chats / → the agent's current chat |
+| `chatOptions {id,model?,effort?,mode?}` | for this chat only; model and effort are for Claude, `mode` is `"plan"` or `""` |
+| `commands {id}` | `{commands:[{name,description,hint,skill}]}`: slash commands and skills the agent knows in this project |
+| `history {id}`, `historyOpen` / `historyDelete {id,chat}` | past chats `[{id,title,at,count}]`. `reset` and `historyOpen` keep the current chat there |

@@ -148,6 +148,21 @@ pub fn list(root: &str, rel: &str, who: &Viewer) -> Res<Vec<FileEntry>> {
     Ok(out)
 }
 
+/// Delete a file, or a folder with everything in it. A link is removed itself, never what it leads to.
+pub fn remove(root: &str, rel: &str, who: &Viewer) -> Res<()> {
+    let base = root_dir(root, who)?;
+    let full = resolve(&base, format!("./{rel}"));
+    // checking the folder it sits in also refuses the project's own folder
+    let parent = full.parent().and_then(|p| p.strip_prefix(&base).ok()).ok_or("Path outside root")?;
+    let dir = safe_path(root, &parent.to_string_lossy(), who)?;
+    let full = dir.join(full.file_name().ok_or("Path outside root")?);
+    if scoped(root) && full == base.join(PROJECTS) {
+        return Err("That file is not in the selected project".into());
+    }
+    let m = fs::symlink_metadata(&full).map_err(|_| "It no longer exists".to_string())?;
+    if m.is_dir() { fs::remove_dir_all(&full) } else { fs::remove_file(&full) }.map_err(|e| format!("Could not delete it: {e}"))
+}
+
 /// Calls `changed` (debounced) whenever anything under the data folders changes.
 pub fn watch_roots(changed: impl Fn() + Send + 'static) {
     use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -229,6 +244,46 @@ pub fn find(root: &str, exts: &[String], who: &Viewer) -> Res<Vec<Found>> {
     out.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
     out.truncate(500);
     Ok(out)
+}
+
+/// Files whose path contains `text`, best matches first. Dependency folders are left out.
+pub fn search(root: &str, text: &str, who: &Viewer) -> Res<Vec<Found>> {
+    const SKIP: &[&str] = &["node_modules", "__pycache__", "site-packages", "venv", "target", "dist-packages"];
+    let base = limit_dir(root, who)?;
+    let scope = who.scope.as_deref().filter(|s| scoped(root) && !s.is_empty());
+    let prefix = scope.map(|s| format!("{s}/")).unwrap_or_default();
+    let text = text.to_lowercase();
+    let mut out: Vec<(u8, String, fs::Metadata)> = vec![];
+    // nearest folders first, so the cap only cuts off what is deep down
+    let mut dirs = std::collections::VecDeque::from([(base, String::new())]);
+    let mut seen = 0;
+    while let Some((dir, rel)) = dirs.pop_front() {
+        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Ok(m) = e.metadata() else { continue };
+            if name.starts_with('.') || name.contains(".part-") || m.is_symlink() {
+                continue;
+            }
+            let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            if m.is_dir() {
+                let personal = scoped(root) && scope.is_none() && r == PROJECTS;
+                if !personal && !SKIP.contains(&name.as_str()) {
+                    dirs.push_back((e.path(), r));
+                }
+                continue;
+            }
+            seen += 1;
+            let name = name.to_lowercase();
+            let rank = if name.starts_with(&text) { 0 } else if name.contains(&text) { 1 } else if r.to_lowercase().contains(&text) { 2 } else { continue };
+            out.push((rank, r, m));
+        }
+        if seen > 50_000 {
+            break;
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| mtime(&b.2).total_cmp(&mtime(&a.2))));
+    out.truncate(20);
+    Ok(out.into_iter().map(|(_, r, m)| Found { path: format!("{prefix}{r}"), size: m.len(), mtime: mtime(&m) }).collect())
 }
 
 pub fn file_ref(rel: &str, m: &fs::Metadata) -> FileRef {
@@ -324,6 +379,20 @@ mod tests {
         assert!(!list("me", "", &old).unwrap().iter().any(|e| e.name == "projects"));
         assert!(safe_path("me", "old.txt", &who(None)).is_err());
         assert!(safe_path("users", "", &old).is_err());
+
+        for bad in ["", "projects", "projects/a", "projects/a/sub/..", "projects/ab/secret.txt", "projects/a/sibling/secret.txt", "projects/a/etc/hosts", "old.txt", "../bob", "projects/a/gone"] {
+            assert!(remove("me", bad, &p).is_err(), "{bad:?} must be refused");
+        }
+        assert!(remove("me", "projects", &old).is_err());
+        for link in ["sibling", "dangling", "inner"] {
+            remove("me", &format!("projects/a/{link}"), &p).unwrap();
+            assert!(!a.join(link).is_symlink());
+        }
+        assert!(home.join("projects/ab/secret.txt").exists() && a.join("sub").exists(), "what a link leads to stays");
+        fs::write(a.join("sub/x.txt"), "x").unwrap();
+        symlink("../../ab", a.join("sub/out")).unwrap();
+        remove("me", "projects/a/sub", &p).unwrap();
+        assert!(!a.join("sub").exists() && home.join("projects/ab/secret.txt").exists());
 
         let files = generated_files("sam", "projects/a", now_ms() + 60_000, "see /users/sam/projects/ab/secret.txt, /users/sam/old.txt");
         assert!(files.is_empty());

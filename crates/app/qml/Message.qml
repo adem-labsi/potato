@@ -1,54 +1,112 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import AgentHub
 
-// One message in a chat.
+// One message in a chat, across the whole pane. Colours and a label say what it is: you, another agent, a notice,
+// an error; parts of an agent's reply (final result, plan, subagents) are marked in Block and AgentReply.
 Item {
     id: root
+    required property int index
     required property string mid
     required property string meta
     required property var rows
     property string agentId
     readonly property var m: JSON.parse(meta)
+    readonly property var agent: Hub.agents[agentId] || ({ name: "" })
     readonly property bool mine: m.role === "user"
     readonly property bool system: m.role === "system"
-    readonly property real most: system ? (width - 24) * 0.96 : Math.min((width - 24) * 0.92, 760)
-    readonly property bool wide: !mine || !!(m.files && m.files.length) || !!(m.questions && m.questions.length)
+    readonly property bool failed: m.role === "error"
+    readonly property bool last: mid === agent.lastId
+    readonly property bool idle: !m.pending && !agent.busy
+    readonly property color tone: m.from ? Theme.relay : mine ? Theme.info : system ? Theme.warn : failed ? Theme.danger : Theme.fgMuted
+    readonly property bool plain: !mine && !system && !failed
 
     implicitHeight: bubble.height
 
-    Text {
-        id: probe
-        visible: false
-        textFormat: Text.RichText
-        font.family: Theme.sans
-        font.pixelSize: Theme.md
-        text: root.mine && root.rows.count ? JSON.parse(root.rows.get(0).row).html : ""
-    }
-
     Rectangle {
         id: bubble
-        width: root.wide ? root.most : Math.min(root.most, Math.max(70, Math.ceil(probe.implicitWidth) + 26))
-        height: col.height + 26
-        x: root.mine ? root.width - 12 - width : root.system ? (root.width - width) / 2 : 12
-        radius: 5
-        color: root.m.from ? Theme.relayBubble : root.mine ? Theme.userBubble : root.system ? Theme.mix(Theme.warn, Theme.bg, 0.12) : root.m.role === "error" ? Theme.mix(Theme.danger, Theme.bg, 0.12) : Theme.card
-        border.width: root.mine ? 0 : 1
-        border.color: root.system ? Theme.fade(Theme.warn, 0.4) : root.m.role === "error" ? Theme.fade(Theme.danger, 0.4) : Theme.line
+        x: 12
+        width: root.width - 24
+        height: col.y + col.height + (root.plain ? 4 : 10)
+        radius: 8
+        color: root.m.from ? Theme.relayBubble : root.mine ? Theme.userBubble : root.system ? Theme.mix(Theme.warn, Theme.bg, 0.12) : root.failed ? Theme.mix(Theme.danger, Theme.bg, 0.12) : "transparent"
+        border.width: root.system || root.failed ? 1 : 0
+        border.color: Theme.fade(root.tone, 0.4)
         HoverHandler { id: over }
+
+        Item {
+            id: head
+            x: root.plain ? 0 : 12
+            y: root.plain ? 0 : 5
+            width: parent.width - 2 * x
+            height: 22
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+                T {
+                    text: root.m.from ? "From " + root.m.from : root.mine ? "You" : root.system ? "Notice" : root.failed ? "Error" : root.agent.name
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    color: root.tone
+                }
+                T {
+                    text: Hub.time(root.m.at) + (root.plain && root.m.run && root.m.run.model ? " · " + root.m.run.model : "")
+                    font.pixelSize: 11
+                    color: Theme.fgMuted
+                }
+            }
+            Row {
+                visible: over.hovered && !root.m.pending || copy.activeFocus || again.activeFocus || edit.activeFocus
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                Btn {
+                    id: edit
+                    visible: root.mine && !root.m.from
+                    small: true
+                    ghost: true
+                    text: "Edit"
+                    tip: "Put this text in the message box to change and send it again"
+                    onClicked: Hub.editAsked(Hub.backend.messageText(root.agentId, root.mid))
+                }
+                Btn {
+                    id: again
+                    visible: !root.mine && root.last && root.idle && !!Hub.mine(root.agentId).length
+                    small: true
+                    ghost: true
+                    iconName: "refresh"
+                    iconSize: 12
+                    text: "Try again"
+                    tip: "Send your last message again"
+                    onClicked: Hub.retry(root.agentId)
+                }
+                Btn {
+                    id: copy
+                    property bool done: false
+                    small: true
+                    ghost: true
+                    iconName: done ? "check" : "copy"
+                    iconSize: 12
+                    text: done ? "Copied" : "Copy"
+                    onClicked: {
+                        Hub.backend.copyMessage(root.agentId, root.mid)
+                        done = true
+                        back.restart()
+                    }
+                    Timer {
+                        id: back
+                        interval: 1500
+                        onTriggered: copy.done = false
+                    }
+                }
+            }
+        }
 
         Column {
             id: col
-            x: 12
-            y: 8
-            width: parent.width - 24
+            x: head.x
+            y: head.y + head.height + 2
+            width: head.width
             spacing: 8
-            T {
-                visible: !!root.m.from
-                text: "from " + (root.m.from || "")
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-                color: Theme.relay
-            }
             Repeater {
                 model: root.rows
                 Block {
@@ -67,6 +125,24 @@ Item {
                 }
             }
             Loader {
+                active: root.plain && root.m.mode === "plan" && root.last && root.idle && !root.m.note
+                visible: active
+                width: col.width
+                sourceComponent: Row {
+                    spacing: 8
+                    Btn {
+                        primary: true
+                        iconName: "check"
+                        text: "Approve and run"
+                        onClicked: Hub.act({ action: "chatOptions", id: root.agentId, mode: "" }, r => {
+                            if (r.ok)
+                                Hub.act({ action: "send", agentId: root.agentId, projectId: Hub.projectId, text: "The plan is approved. Carry it out." })
+                        })
+                    }
+                    Btn { text: "Change the plan"; onClicked: Hub.editAsked("") }
+                }
+            }
+            Loader {
                 active: !!(root.m.files && root.m.files.length)
                 visible: active
                 width: col.width
@@ -79,42 +155,6 @@ Item {
                 tone: "warn"
                 text: root.m.note || ""
                 width: col.width
-            }
-        }
-        T {
-            anchors.right: parent.right
-            anchors.rightMargin: 8
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 3
-            text: Hub.time(root.m.at)
-            font.pixelSize: 10
-            color: Theme.fgMuted
-        }
-        T {
-            visible: over.hovered && !root.m.pending
-            x: 12
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 3
-            text: tap.done ? "Copied" : "Copy text"
-            font.pixelSize: 10
-            color: area.containsMouse ? Theme.fg : Theme.fgMuted
-            MouseArea {
-                id: area
-                anchors.fill: parent
-                anchors.margins: -3
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    Hub.backend.copyMessage(root.agentId, root.mid)
-                    tap.done = true
-                    tap.restart()
-                }
-            }
-            Timer {
-                id: tap
-                property bool done: false
-                interval: 1500
-                onTriggered: done = false
             }
         }
     }

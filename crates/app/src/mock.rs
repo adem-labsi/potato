@@ -49,16 +49,18 @@ fn sample(dir: &Path) -> Value {
         {"id": "s2", "kind": "command", "label": "Ran a command", "detail": "ls -la projects/garden-shop", "status": "done", "startedAt": t - 296_000, "endedAt": t - 295_000, "offset": 0, "input": "ls -la projects/garden-shop", "output": "total 48\n-rw-r--r-- 1 ann ann  812 prices.csv\n-rw-r--r-- 1 ann ann 4096 logo.svg"},
         {"id": "s3", "kind": "render", "label": "Rendering the poster in Blender", "detail": "blender -b poster.blend -f 1", "status": "done", "startedAt": t - 295_000, "endedAt": t - 190_000, "offset": 0, "input": "blender -b poster.blend -f 1", "output": "Saved: poster.png\nTime: 01:45.12"},
         {"id": "s4", "kind": "tool", "label": "GridCraft: read prices.csv", "status": "error", "startedAt": t - 190_000, "endedAt": t - 188_000, "offset": at("\n\n| Item"), "input": "{\"path\":\"prices.csv\"}", "output": "error: row 14 has 3 columns, expected 4"},
+        {"id": "s6", "kind": "agent", "label": "Running a sub-agent", "detail": "Check the supplier's prices", "status": "done", "startedAt": t - 188_000, "endedAt": t - 160_000, "offset": at("\n\n| Item"), "output": "I compared **42 items** with the supplier's list.\n\n- 41 match\n- Rosemary is 0.10 € too cheap\nagentId: a1\n<usage>tokens: 9</usage>"},
+        {"id": "s7", "kind": "relay", "label": "Messaging deepseek", "detail": "waiting for its reply", "status": "done", "startedAt": t - 188_000, "endedAt": t - 180_000, "offset": at("\n\n| Item"), "output": "Row 14 lacks the stock column."},
         {"id": "s5", "kind": "command", "label": "Ran a command", "detail": "python3 fix.py", "status": "done", "startedAt": t - 188_000, "endedAt": t - 187_000, "offset": at("\n\n| Item"), "input": "python3 fix.py"}
     ]);
     let agent = |id: &str, name: &str, model: &str, connected: bool, enabled: bool, messages: Value| {
         json!({"id": id, "kind": id, "name": name, "model": model, "enabled": enabled, "connected": connected, "connectInfo": if connected { "Connected: replied in 2.1 s" } else { "Not connected yet" },
-            "lastCheck": t, "limitedUntil": null, "busy": false, "sessionId": null, "messages": messages, "apps": ["wordcraft", "gridcraft", "filmcraft", "photocraft"], "connectors": ["openart"], "activity": null})
+            "lastCheck": t, "limitedUntil": null, "busy": false, "queue": [], "options": {"model": "", "effort": "", "mode": ""}, "sessionId": null, "messages": messages, "apps": ["wordcraft", "gridcraft", "filmcraft", "photocraft"], "connectors": ["openart"], "activity": null})
     };
     let claude = json!([
         {"id": "m0", "role": "system", "text": "Claude Code took over: OpenCode · DeepSeek reached its limit.", "at": t - 420_000},
         {"id": "m1", "role": "user", "text": "Make a poster and a price list for the garden shop. The logo is in /users/ann/projects/garden-shop/logo.svg, and the old site is https://example.com.", "at": t - 310_000, "files": [file("notes.md")]},
-        {"id": "m2", "role": "assistant", "text": REPLY, "steps": steps, "at": t - 180_000, "endedAt": t - 170_000, "files": [file("poster.png"), file("clip.mp4"), file("report.docx")]},
+        {"id": "m2", "role": "assistant", "text": REPLY, "steps": steps, "run": {"model": "claude-opus-5-5", "context": 164_000, "window": 1_000_000, "output": 900}, "at": t - 180_000, "endedAt": t - 170_000, "files": [file("poster.png"), file("clip.mp4"), file("report.docx")]},
         {"id": "m3", "role": "user", "text": "Great! And a flyer?", "at": t - 120_000},
         {"id": "m4", "role": "assistant", "text": "Before I start, two questions.", "at": t - 100_000, "questions": [
             {"header": "Size", "question": "Which size should the flyer have?", "options": [{"label": "A5", "description": "Fits a letter box"}, {"label": "A6", "description": "Cheapest to print"}]},
@@ -99,15 +101,16 @@ impl Hub {
         self.send(json!({"type": "state", "state": s}));
     }
 
-    /// A made-up run: a thought, a command, then the reply in small pieces.
+    /// A made-up run: a thought, a command, then the reply in small pieces; then what waits in the queue.
     fn reply(&self, text: String) {
         let id = format!("r{}", now());
+        let plan = self.state.lock().unwrap()["agents"]["claude"]["options"]["mode"].clone();
         let act = |phase: &str, label: &str, kind: Value| json!({"messageId": id, "startedAt": now(), "phase": phase, "label": label, "kind": kind, "stepStartedAt": now()});
         self.change(|s| {
             let a = &mut s["agents"]["claude"];
             let m = a["messages"].as_array_mut().unwrap();
             m.push(json!({"id": format!("u{}", now()), "role": "user", "text": text, "at": now()}));
-            m.push(json!({"id": id, "role": "assistant", "text": "", "at": now(), "pending": true, "steps": []}));
+            m.push(json!({"id": id, "role": "assistant", "text": "", "at": now(), "pending": true, "steps": [], "mode": plan}));
             a["busy"] = json!(true);
             a["activity"] = act("thinking", "Thinking…", Value::Null);
         });
@@ -142,8 +145,20 @@ impl Hub {
             let a = &mut s["agents"]["claude"];
             a["busy"] = json!(false);
             a["activity"] = Value::Null;
-            a["messages"].as_array_mut().unwrap().last_mut().unwrap().as_object_mut().unwrap().remove("pending");
+            if let Some(m) = a["messages"].as_array_mut().and_then(|m| m.iter_mut().find(|m| m["id"] == id.as_str())) {
+                m.as_object_mut().unwrap().remove("pending");
+            }
         });
+        let next = {
+            let mut s = self.state.lock().unwrap();
+            let q = s["agents"]["claude"]["queue"].as_array_mut().unwrap();
+            // everything that waited goes out together, like the hub does
+            let all: Vec<String> = q.drain(..).map(|x| x["text"].as_str().unwrap_or("").to_string()).collect();
+            (!all.is_empty()).then(|| all.join("\n\n"))
+        };
+        if let Some(t) = next {
+            self.reply(t);
+        }
     }
 }
 
@@ -285,6 +300,12 @@ fn handle(hub: &Arc<Hub>, mut s: TcpStream) {
             }
         }
         "/api/files/raw" => send_file(&mut s, inside(&files, &arg("path")), range),
+        "/api/files" if query.contains("search=") => {
+            let q = arg("search").to_lowercase();
+            let all = ["poster.png", "prices.csv", "report.docx", "flyer/front.svg", "notes.md"];
+            let hit: Vec<Value> = all.iter().filter(|n| n.contains(&q)).map(|n| json!({"path": format!("projects/garden-shop/{n}"), "size": 2048, "mtime": 1})).collect();
+            ok(&mut s, json!({"files": hit}))
+        }
         "/api/files" if query.contains("find=") => {
             let exts = arg("find");
             let mut found = vec![];
@@ -300,6 +321,11 @@ fn handle(hub: &Arc<Hub>, mut s: TcpStream) {
             }
             walk(&files, &files, &exts, &mut found);
             ok(&mut s, json!({"files": found}))
+        }
+        "/api/files" if method == "DELETE" => {
+            let gone = inside(&files, &arg("path")).is_some_and(|p| if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }.is_ok());
+            ok(&mut s, if gone { json!({"ok": true}) } else { json!({"error": "It no longer exists"}) });
+            hub.send(json!({"type": "files"}));
         }
         "/api/files" => {
             let Some(Ok(rd)) = inside(&files, &arg("path")).map(std::fs::read_dir) else { return ok(&mut s, json!({"error": "No such folder"})) };
@@ -325,6 +351,17 @@ fn handle(hub: &Arc<Hub>, mut s: TcpStream) {
             let a = body["action"].as_str().unwrap_or("");
             let v = match a {
                 "models" => json!({"models": [{"value": "opus", "label": "Opus", "hint": "latest"}, {"value": "sonnet", "label": "Sonnet", "hint": "latest"}, {"value": "haiku", "label": "Haiku", "hint": "latest"}]}),
+                "commands" => json!({"commands": [
+                    {"name": "compact", "description": "Free up context by summarizing the conversation so far", "hint": "<optional instructions>", "skill": false},
+                    {"name": "context", "description": "Show current context usage", "hint": "", "skill": false},
+                    {"name": "code-review", "description": "Review the current diff for bugs", "hint": "[low|medium|high]", "skill": false},
+                    {"name": "blender-learning", "description": "Blender scripting lessons and helpers. Use for any scene, render or animation.", "hint": "", "skill": true},
+                    {"name": "caveman", "description": "Terse answers: fluff gone, every fact kept.", "hint": "", "skill": true}]}),
+                "history" => json!({"chats": [{"id": "h1", "title": "Logo in three colours", "at": now() - 86_400_000, "count": 12}, {"id": "h2", "title": "What does this project need before the spring opening? Make a list…", "at": now() - 3 * 86_400_000, "count": 4}]}),
+                "send" => {
+                    let s = hub.state.lock().unwrap();
+                    json!({"ok": true, "agentId": "claude", "queued": s["agents"]["claude"]["busy"]})
+                }
                 "projectStatus" => json!({"status": {"initialized": true, "branch": "main", "upstream": "origin/main", "ahead": 2, "behind": 1, "clean": false, "files": [{"path": "poster.png", "status": "M"}, {"path": "prices.csv", "status": "M"}, {"path": "flyer/a-rather-long-file-name-for-the-flyer.docx", "status": "??"}]}}),
                 "projectLog" => json!({"commits": [{"hash": "1e838e5", "author": "Ann", "date": "2026-12-16T10:12:00Z", "subject": "Poster: calmer background and a larger logo"}, {"hash": "12ee5fd", "author": "Claude Code", "date": "2026-12-15T09:00:00Z", "subject": "Price list"}]}),
                 "projectDiff" => json!({"cached": "", "diff": "diff --git a/prices.csv b/prices.csv\nindex 3f1..9ab 100644\n--- a/prices.csv\n+++ b/prices.csv\n@@ -12,3 +12,3 @@ item,price,stock\n Lavender,4.50,120\n-Rosemary,3.90\n+Rosemary,3.90,64\n <b>not html</b>"}),
@@ -334,7 +371,31 @@ fn handle(hub: &Arc<Hub>, mut s: TcpStream) {
             };
             ok(&mut s, v);
             match a {
+                "send" if body["background"] == true => hub.change(|s| {
+                    let mut a = s["agents"]["claude"].clone();
+                    let t = body["text"].clone();
+                    (a["id"], a["task"], a["busy"], a["queue"]) = (json!("claude~1"), t.clone(), json!(true), json!([]));
+                    a["activity"] = json!({"messageId": "b2", "startedAt": now(), "phase": "thinking", "label": "Thinking…", "kind": null, "stepStartedAt": now()});
+                    a["messages"] = json!([{"id": "b1", "role": "user", "text": t, "at": now()}, {"id": "b2", "role": "assistant", "text": "", "at": now(), "pending": true, "steps": []}]);
+                    s["agents"]["claude~1"] = a;
+                }),
+                "send" if hub.state.lock().unwrap()["agents"]["claude"]["busy"] == true => hub.change(|s| {
+                    let q = s["agents"]["claude"]["queue"].as_array_mut().unwrap();
+                    q.push(json!({"id": format!("q{}", q.len()), "text": body["text"], "files": []}));
+                }),
                 "send" => hub.reply(body["text"].as_str().unwrap_or("").into()),
+                "chatOptions" => hub.change(|s| {
+                    for k in ["model", "effort", "mode"] {
+                        if body[k].is_string() {
+                            s["agents"]["claude"]["options"][k] = body[k].clone();
+                        }
+                    }
+                }),
+                "stop" => hub.change(|s| {
+                    s["agents"][body["id"].as_str().unwrap()]["busy"] = json!(false);
+                    s["agents"][body["id"].as_str().unwrap()]["activity"] = Value::Null;
+                }),
+                "reset" => hub.change(|s| s["agents"]["claude"]["messages"] = json!([])),
                 "projectSetActive" => hub.change(|s| s["activeProjectId"] = body["id"].clone()),
                 "teamMode" => hub.change(|s| s["teamMode"] = body["on"].clone()),
                 "enable" => hub.change(|s| s["agents"][body["id"].as_str().unwrap()]["enabled"] = body["enabled"].clone()),

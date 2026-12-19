@@ -34,6 +34,10 @@ QtObject {
     readonly property color userBubble: "#2c3d63"
     readonly property color relayBubble: "#3a3157"
     readonly property color error: "#fca5a5"
+    // parts of an agent's reply, each with its colour and a label
+    readonly property color finalTone: "#3ecf8e"
+    readonly property color planTone: "#f0b24a"
+    readonly property color agentTone: "#45c4d6"
     readonly property color folder: "#d9b45a"
 
     readonly property string sans: "Inter"

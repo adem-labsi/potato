@@ -232,7 +232,7 @@ fn describe(name: &str, input: &Value) -> StepInfo {
         "todowrite" | "write_todos" => mk("Updating its plan".into(), None, "think"),
         "webfetch" => mk("Reading a web page".into(), sh(&input["url"]), "tool"),
         "websearch" | "web_search" => mk("Searching the web".into(), sh(&input["query"]), "tool"),
-        "task" | "agent" | "subagent" | "spawn_agents" => mk("Running a sub-agent".into(), sh(&input["description"]), "tool"),
+        "task" | "agent" | "subagent" | "spawn_agents" => mk("Running a sub-agent".into(), sh(&input["description"]), "agent"),
         "skill" => mk("Using a skill".into(), sh(first(input, &["skill", "name", "id"])), "think"),
         "toolsearch" => mk("Loading tools".into(), sh(&input["query"]), "think"),
         _ => mk(humanize(name), None, "tool"),

@@ -5,7 +5,7 @@ use crate::config::{cfg, resolve};
 use crate::connectors;
 use crate::connectors_list::CONNECTORS;
 use crate::files;
-use crate::hub::{hub, Event, RunContext};
+use crate::hub::{hub, Delivery, Event, RunContext};
 use crate::js::*;
 use crate::login;
 use crate::projects;
@@ -70,7 +70,7 @@ pub fn router() -> Router {
         .route("/api/events", get(events))
         .route("/api/action", post(action))
         .route("/api/apps", get(|| async { Json(json!({ "apps": artcraft::app_status() })) }))
-        .route("/api/files", get(list_files))
+        .route("/api/files", get(list_files).delete(delete_file))
         .route("/api/files/raw", get(read_file).put(write_file))
         .route("/api/account/password", post(own_password))
         .route("/api/users", get(list_users).post(edit_users))
@@ -377,9 +377,37 @@ async fn action(Extension(who): Extension<Who>, req: Request) -> Reply {
                 return fail(StatusCode::BAD_REQUEST, "Empty message");
             }
             let text = if text.is_empty() { "See the attached files." } else { &text };
-            let id = h.send(user, text, files, project).or_else(|e| fail(StatusCode::CONFLICT, e))?;
-            return ok(json!({ "ok": true, "agentId": id }));
+            let how = match () {
+                _ if truthy(&b["background"]) => Delivery::Background,
+                _ if truthy(&b["force"]) => Delivery::Force,
+                _ if truthy(&b["queue"]) => Delivery::Queue,
+                _ => Delivery::Now,
+            };
+            let (id, queued) = h.send(user, text, files, project, &s("agentId"), how).or_else(|e| fail(StatusCode::CONFLICT, e))?;
+            return ok(json!({ "ok": true, "agentId": id, "queued": queued }));
         }
+        "queueSend" => h.queue_send(user, &id, &s("item"))?,
+        "queueRemove" => {
+            let q = h.queue_remove(user, &id, &s("item"))?;
+            return ok(json!({ "ok": true, "text": q.text, "files": q.files }));
+        }
+        "background" => return ok(json!({ "ok": true, "agentId": h.to_background(user, &id)? })),
+        "taskClose" => h.close_task(user, &id, false)?,
+        "taskOpen" => h.close_task(user, &id, true)?,
+        "chatOptions" => h.set_options(user, &id, &b)?,
+        "commands" => {
+            let (kind, dir, env) = h.command_place(user, &id)?;
+            return ok(json!({ "commands": runners::list_commands(&kind, &dir, &env).await }));
+        }
+        "history" => {
+            let (user, id) = (user.to_string(), id.clone());
+            return ok(json!({ "chats": blocking(move || h.past_chats(&user, &id)).await?? }));
+        }
+        "historyOpen" => {
+            let (user, id, chat) = (user.to_string(), id.clone(), s("chat"));
+            blocking(move || h.open_past(&user, &id, &chat)).await??;
+        }
+        "historyDelete" => h.delete_past(user, &id, &s("chat"))?,
         // ------------------------------------------------------------ project sandboxes
         "projectCreate" => {
             let p = projects::create(user, &s("name"), &s("description"), &s("repoUrl"), &s("branch")).await?;
@@ -434,10 +462,26 @@ async fn list_files(Extension(who): Extension<Who>, uri: Uri) -> Reply {
         if !exts.is_empty() {
             return Ok(json!({ "root": "me", "files": files::find("me", &exts, &who)? }));
         }
+        if let Some(text) = q.get("search") {
+            return Ok(json!({ "root": "me", "files": files::search("me", text, &who)? }));
+        }
         let path = arg(&q, "path");
         Ok(json!({ "root": "me", "path": path, "base": format!("/users/{}", u.username), "entries": files::list("me", path, &who)? }))
     });
     ok(v.await??)
+}
+
+/// Delete a file or a whole folder of the project.
+async fn delete_file(Extension(who): Extension<Who>, uri: Uri) -> Reply {
+    let u = me(who)?;
+    let q = query(&uri);
+    only_me(&q)?;
+    let v = blocking(move || -> Res<()> {
+        let who = projects::viewer(&u, q.get("project").map(String::as_str))?;
+        files::remove("me", arg(&q, "path"), &who)
+    });
+    v.await??;
+    ok(json!({ "ok": true }))
 }
 
 fn ext(p: &Path) -> String {

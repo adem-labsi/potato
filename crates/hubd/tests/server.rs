@@ -12,6 +12,11 @@ if [ "$2" = login ]; then
   echo "Open https://claude.example/oauth?x=1 and paste the code"; read code; echo "$code" > "$HOME/code"; exit 0
 fi
 if [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"test"}'; exit 0; fi
+case "$*" in *--input-format*)
+  read -r ask
+  echo '{"type":"control_response","response":{"request_id":"commands","response":{"commands":[{"name":"compact","description":"Free up context","argumentHint":"<instructions>","builtin":true},{"name":"color","description":"x","builtin":true},{"name":"mine","description":"My skill"}]}}}'
+  sleep 60;;
+esac
 for last; do :; done
 printf '%s\n' "$@" > "$AGENT_HUB_SCRATCHPAD/args"
 echo "$AGENT_HUB_TOKEN" > "$AGENT_HUB_SCRATCHPAD/token"
@@ -26,6 +31,15 @@ hold*)
   say "holding"
   while [ ! -e "$AGENT_HUB_SCRATCHPAD/release" ]; do sleep 0.1; done
   echo '{"type":"result","result":"ok"}';;
+stream*)
+  echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":4102444800}}'
+  d() { echo "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"$1\"}}}"; }
+  d "One "; d "two"; say "One two"; d "Three"; say "Three four"
+  echo '{"type":"assistant","session_id":"s1","message":{"model":"m-1","usage":{"input_tokens":10,"cache_read_input_tokens":80,"output_tokens":10},"content":[]}}'
+  echo '{"type":"result","result":"x","usage":{"output_tokens":12},"modelUsage":{"m-1":{"contextWindow":1000}}}';;
+fails*)
+  echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":4102444800}}'
+  echo '{"type":"result","is_error":true,"result":"Something broke"}'; exit 1;;
 limit*) echo '{"type":"result","is_error":true,"result":"Claude AI usage limit reached|4102444800"}'; exit 1;;
 *)
   echo made > out.txt
@@ -333,6 +347,127 @@ async fn the_whole_server() {
     assert!(m["text"].as_str().unwrap().contains("Handing off to OpenCode"), "{m}");
     admin.act(json!({"action":"clearLimit","id":"claude"})).await;
 
+    // ---- text arrives piece by piece and is not repeated; token use is kept
+    admin.act(json!({"action":"chatOptions","id":"claude","model":"sonnet","effort":"high","mode":"plan"})).await;
+    admin.act(json!({"action":"send","text":"stream it"})).await;
+    let m = admin.answer("claude").await;
+    assert_eq!((m["text"].as_str(), m["mode"].as_str()), (Some("One two\n\nThree four"), Some("plan")));
+    assert_eq!(m["run"], json!({"model":"m-1","context":100,"window":1000,"output":12}));
+    let args = fs::read_to_string(scratch.join("args")).unwrap();
+    assert!(args.contains("--permission-mode\nplan") && !args.contains("--dangerously") && args.contains("--model\nsonnet\n--effort\nhigh"), "{args}");
+    assert_eq!(admin.post("/api/action", json!({"action":"chatOptions","id":"claude","model":"--x"})).await.0, 400);
+    assert_eq!(admin.post("/api/action", json!({"action":"chatOptions","id":"claude","effort":"huge"})).await.0, 400);
+    admin.act(json!({"action":"chatOptions","id":"claude","model":"","effort":"","mode":""})).await;
+    // an ordinary error isn't a limit, though every run reports its limits
+    admin.act(json!({"action":"send","text":"fails"})).await;
+    let m = admin.answer("claude").await;
+    assert_eq!((m["role"].as_str(), m["text"].as_str()), (Some("error"), Some("Something broke")));
+
+    // ---- slash commands and file search
+    let c = admin.act(json!({"action":"commands","id":"claude"})).await;
+    let names: Vec<&str> = c["commands"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["compact", "mine"]);
+    assert_eq!((c["commands"][0]["hint"].as_str(), c["commands"][1]["skill"].as_bool()), (Some("<instructions>"), Some(true)));
+    let c = admin.act(json!({"action":"commands","id":"deepseek"})).await;
+    assert_eq!(c["commands"][0]["name"], "tenex-collage-edit");
+    let f: Value = admin.get("/api/files?search=OUT").await.json().await.unwrap();
+    assert_eq!(f["files"][0]["path"], "projects/my-cafe/out.txt");
+
+    // ---- queue: waiting messages follow on their own, "force" interrupts
+    let state = |a: &'static str| {
+        let admin = admin.clone();
+        async move { admin.get("/api/state").await.json::<Value>().await.unwrap()["state"]["agents"][a].clone() }
+    };
+    let quiet = || async {
+        let until = Instant::now() + Duration::from_secs(20);
+        while state("claude").await["busy"] == true {
+            assert!(Instant::now() < until, "still busy");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let said = |v: &Value| -> Vec<String> {
+        v["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user").map(|m| m["text"].as_str().unwrap().into()).collect()
+    };
+    fs::remove_file(scratch.join("release")).unwrap();
+    admin.act(json!({"action":"send","text":"hold 1"})).await;
+    for t in ["second", "third", "never"] {
+        assert_eq!(admin.act(json!({"action":"send","text":t,"queue":true})).await["queued"], true);
+    }
+    let q = state("claude").await["queue"].clone();
+    assert_eq!(q.as_array().unwrap().len(), 3);
+    assert_eq!(admin.act(json!({"action":"queueRemove","id":"claude","item":q[2]["id"]})).await["text"], "never");
+    fs::write(scratch.join("release"), "").unwrap();
+    quiet().await;
+    let c = state("claude").await;
+    assert!(said(&c).ends_with(&["hold 1".into(), "second\n\nthird".into()]), "{:?}", said(&c));
+    assert_eq!(c["queue"], json!([]));
+    fs::remove_file(scratch.join("release")).unwrap();
+    admin.act(json!({"action":"send","text":"hold 2"})).await;
+    admin.act(json!({"action":"send","text":"later","queue":true})).await;
+    admin.act(json!({"action":"send","text":"urgent","force":true})).await;
+    quiet().await;
+    assert!(said(&state("claude").await).ends_with(&["hold 2".into(), "later\n\nurgent".into()]));
+    // Stop keeps waiting messages waiting until the user sends them
+    admin.act(json!({"action":"send","text":"hold 3"})).await;
+    admin.act(json!({"action":"send","text":"after stop","queue":true})).await;
+    admin.act(json!({"action":"send","text":"and this","queue":true})).await;
+    admin.act(json!({"action":"stop","id":"claude"})).await;
+    quiet().await;
+    let q = state("claude").await["queue"].clone();
+    assert_eq!(q[0]["text"], "after stop");
+    admin.act(json!({"action":"queueSend","id":"claude","item":q[0]["id"]})).await;
+    quiet().await;
+    assert!(said(&state("claude").await).ends_with(&["hold 3".into(), "after stop\n\nand this".into()]));
+
+    // ---- background: a new task, and a running turn moved out of the chat
+    let t = admin.act(json!({"action":"send","text":"hold in the back","background":true})).await["agentId"].as_str().unwrap().to_string();
+    assert!(t.starts_with("claude~"));
+    assert_eq!(state("claude").await["busy"], false);
+    admin.act(json!({"action":"send","text":"hold moved"})).await;
+    let args = || fs::read_to_string(scratch.join("args")).unwrap_or_default();
+    while !args().ends_with("hold moved\n") {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let moved = admin.act(json!({"action":"background","id":"claude"})).await["agentId"].as_str().unwrap().to_string();
+    let c = state("claude").await;
+    assert!(c["busy"] == false && !said(&c).contains(&"hold moved".into()));
+    admin.act(json!({"action":"send","text":"meanwhile"})).await;
+    quiet().await;
+    assert!(args().contains("--resume\ns1\n") && args().contains("--fork-session\n"));
+    let all: Value = admin.get("/api/state").await.json().await.unwrap();
+    for (id, title) in [(&t, "hold in the back"), (&moved, "hold moved")] {
+        let a = &all["state"]["agents"][id.as_str()];
+        assert_eq!((a["busy"].as_bool(), a["task"].as_str()), (Some(true), Some(title)), "{a}");
+    }
+    assert_eq!(admin.post("/api/action", json!({"action":"taskClose","id":t})).await.0, 400);
+    fs::write(scratch.join("release"), "").unwrap();
+    assert_eq!(admin.answer(&t).await["text"], "holding");
+    assert_eq!(admin.answer(&moved).await["text"], "holding");
+    assert_eq!(admin.post("/api/action", json!({"action":"send","text":"x","agentId":"claude~none"})).await.0, 409);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    admin.act(json!({"action":"taskClose","id":t})).await;
+    admin.act(json!({"action":"taskOpen","id":moved})).await;
+    let all: Value = admin.get("/api/state").await.json().await.unwrap();
+    assert_eq!(all["state"]["agents"].as_object().unwrap().len(), 3);
+    assert_eq!(said(&state("claude").await), ["hold moved"]);
+
+    // ---- past chats
+    let past = admin.act(json!({"action":"history","id":"claude"})).await["chats"].clone();
+    let titles: Vec<&str> = past.as_array().unwrap().iter().map(|c| c["title"].as_str().unwrap()).collect();
+    assert!(titles.len() == 2 && titles.contains(&"hold in the back") && titles.contains(&"hello"), "{titles:?}");
+    admin.act(json!({"action":"reset","id":"claude"})).await;
+    assert_eq!(state("claude").await["messages"], json!([]));
+    let old = past.as_array().unwrap().iter().find(|c| c["title"] == "hello").unwrap();
+    admin.act(json!({"action":"historyOpen","id":"claude","chat":old["id"]})).await;
+    assert_eq!(said(&state("claude").await)[0], "hello");
+    for bad in ["../../users", "", "00000000-0000-0000-0000-000000000000"] {
+        assert_eq!(admin.post("/api/action", json!({"action":"historyOpen","id":"claude","chat":bad})).await.0, 400, "{bad}");
+    }
+    let past = admin.act(json!({"action":"history","id":"claude"})).await["chats"].clone();
+    assert_eq!(past.as_array().unwrap().len(), 2);
+    admin.act(json!({"action":"historyDelete","id":"claude","chat":past[0]["id"]})).await;
+    assert_eq!(admin.act(json!({"action":"history","id":"claude"})).await["chats"].as_array().unwrap().len(), 1);
+
     // ---- files
     let raw = "/api/files/raw?path=projects/my-cafe/sub/v.mp4";
     let put = |s: &Session, path: &str, body: &'static str| {
@@ -354,6 +489,12 @@ async fn the_whole_server() {
         assert_eq!(put(&admin, bad, "x").await.unwrap().status(), 400, "{bad}");
     }
     assert_eq!(admin.get("/api/files?root=users").await.status(), 403);
+    for bad in ["projects/my-cafe", "projects/other", "../../data/users.json", ""] {
+        assert_eq!(admin.req(Method::DELETE, &format!("/api/files?path={bad}"), None).await.status(), 400, "{bad}");
+    }
+    assert_eq!(reqwest::Client::new().delete(format!("{}/api/files?path=projects/my-cafe/sub", srv.url)).send().await.unwrap().status(), 401);
+    assert_eq!(admin.req(Method::DELETE, "/api/files?path=projects/my-cafe/sub", None).await.status(), 200);
+    assert!(home.exists() && !home.join("sub").exists());
 
     // ---- apps
     assert_eq!(admin.get("/artcraft/photocraft").await.headers()["location"], "/artcraft/photocraft/");

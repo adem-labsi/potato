@@ -61,7 +61,32 @@ pub fn safe_href(href: &str, me: &str) -> Option<String> {
     if let Some(rel) = path.strip_prefix(&format!("/users/{me}/")) {
         return Some(hub_href("me", rel));
     }
-    path.strip_prefix("/shared/").map(|rel| hub_href("shared", rel))
+    if let Some(rel) = path.strip_prefix("/shared/") {
+        return Some(hub_href("shared", rel));
+    }
+    // a path relative to the project, as agents often write it: found in the project when clicked
+    let rel = path.strip_prefix("./").unwrap_or(&path);
+    (rel_path(rel) == Some(rel.len())).then(|| hub_href("rel", rel))
+}
+
+/// File types worth opening from a short relative path like `look/photo.png`.
+const OPENABLE: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "mp4", "webm", "mov", "m4v", "mp3", "wav", "m4a", "ogg", "aac", "pdf",
+];
+
+/// Length of a relative file path at the start of `s` (`dir/name.png`), if it ends in an openable type.
+fn rel_path(s: &str) -> Option<usize> {
+    let mut end = s.find(|c: char| !(c.is_ascii_alphanumeric() || "-_./".contains(c))).unwrap_or(s.len());
+    while end > 0 && ".,;:".contains(s.as_bytes()[end - 1] as char) {
+        end -= 1;
+    }
+    let p = &s[..end];
+    if p.is_empty() || p.starts_with(['/', '.', '-']) || p.contains("//") || p.split('/').any(|x| x == "..") {
+        return None;
+    }
+    let dot = p.rfind('.')?;
+    let ext = p[dot + 1..].to_ascii_lowercase();
+    (dot > 0 && !p[..dot].ends_with('/') && OPENABLE.contains(&ext.as_str())).then_some(end)
 }
 
 fn path_end(s: &str) -> usize {
@@ -99,7 +124,6 @@ pub fn linkify(text: &str, me: &str, web: bool) -> String {
     let mut out = String::new();
     let mut last = 0;
     let mut i = 0;
-    let boundary = |i: usize| i == 0 || !text.as_bytes()[i - 1].is_ascii_alphanumeric();
     while i < text.len() {
         if !text.is_char_boundary(i) {
             i += 1;
@@ -108,12 +132,19 @@ pub fn linkify(text: &str, me: &str, web: bool) -> String {
         let rest = &text[i..];
         let hit = if rest.starts_with('/') {
             hub_path(rest, me).map(|(n, root, rel)| (n, hub_href(root, rel)))
-        } else if web && rest.starts_with("http") && boundary(i) && (rest.starts_with("http://") || rest.starts_with("https://")) {
-            let mut n = path_end(rest);
-            while n > 0 && ".,;:!?*_".contains(rest.as_bytes()[n - 1] as char) {
-                n -= 1;
+        } else if i == 0 || !(text.as_bytes()[i - 1].is_ascii_alphanumeric() || b"-_./:@~%".contains(&text.as_bytes()[i - 1])) {
+            let n = if web && rest.starts_with("http") { None } else { rel_path(rest) };
+            match n {
+                Some(n) => Some((n, hub_href("rel", &rest[..n]))),
+                None if web && rest.starts_with("http") && (rest.starts_with("http://") || rest.starts_with("https://")) => {
+                    let mut n = path_end(rest);
+                    while n > 0 && ".,;:!?*_".contains(rest.as_bytes()[n - 1] as char) {
+                        n -= 1;
+                    }
+                    (n > 8).then(|| (n, rest[..n].to_string()))
+                }
+                None => None,
             }
-            (n > 8).then(|| (n, rest[..n].to_string()))
         } else {
             None
         };
@@ -149,5 +180,11 @@ mod tests {
         assert_eq!(safe_href("/users/a/x%20y.png", "a").as_deref(), Some("hub:me:x%20y.png"));
         assert_eq!(safe_href("/users/b/x.png", "a"), None);
         linkify("é/shared/ü.png ☃", "a", true);
+        let r = linkify("in look/photo.png, see ./a_b.jpg and x.pdf. not e.g. or 1.5 or https://x.io/a.png or c/../d.png or v1.2", "a", true);
+        assert!(r.contains("\"hub:rel:look%2Fphoto.png\"") && r.contains("hub:rel:a_b.jpg") && r.contains("hub:rel:x.pdf"), "{r}");
+        assert!(r.contains("href=\"https://x.io/a.png\"") && !r.contains("hub:rel:a.png") && !r.contains("d.png\""), "{r}");
+        assert_eq!(r.matches("<a ").count(), 4, "{r}");
+        assert_eq!(safe_href("look/a.png", "a").as_deref(), Some("hub:rel:look%2Fa.png"));
+        assert_eq!(safe_href("notes.txt", "a"), None);
     }
 }

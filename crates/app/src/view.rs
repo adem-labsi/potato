@@ -43,10 +43,16 @@ fn rows(m: &Value, me: &str) -> Vec<String> {
             out.extend(markdown::blocks(part, me));
         }
     };
+    let mut worked = false;
     for s in m["steps"].as_array().into_iter().flatten() {
         let at = byte_at_utf16(text, s["offset"].as_u64().unwrap_or(0) as usize);
         if at > pos {
             say(&mut out, &mut pos, at);
+        }
+        worked |= s["kind"] != "thought";
+        if let Some(r) = agent_reply(s, me) {
+            out.push(r);
+            continue;
         }
         match out.last_mut().filter(|r| r["t"] == "steps") {
             Some(r) => r["steps"].as_array_mut().unwrap().push(s.clone()),
@@ -54,6 +60,21 @@ fn rows(m: &Value, me: &str) -> Vec<String> {
         }
     }
     say(&mut out, &mut pos, text.len());
+    let tone = if m["mode"] == "plan" { "plan" } else { "final" };
+    let asks = m["questions"].as_array().is_some_and(|q| !q.is_empty());
+    if !pending && !asks && m["role"] == "assistant" && m["note"].as_str().unwrap_or("").is_empty() {
+        // what comes after the last step is the result; before it the agent was only commenting on its work
+        let from = out.iter().rposition(|r| r["t"] == "steps" || r["t"] == "agent").map_or(0, |i| i + 1);
+        let n = out.len();
+        for (i, r) in out.iter_mut().enumerate().skip(from) {
+            r["tone"] = json!(tone);
+            r["first"] = json!(i == from);
+            r["last"] = json!(i + 1 == n);
+            if i == from && (worked || tone == "plan") {
+                r["label"] = json!(if tone == "plan" { "Plan" } else { "Final result" });
+            }
+        }
+    }
     if pending {
         match out.last_mut() {
             Some(r) if r["t"] == "steps" => {
@@ -65,6 +86,25 @@ fn rows(m: &Value, me: &str) -> Vec<String> {
         }
     }
     out.iter().map(Value::to_string).collect()
+}
+
+/// A subagent's or another agent's answer, as a block of its own.
+fn agent_reply(s: &Value, me: &str) -> Option<Value> {
+    let relay = s["kind"] == "relay";
+    let output = s["output"].as_str().unwrap_or("").trim();
+    if s["kind"] != "agent" && !(relay && !output.is_empty()) {
+        return None;
+    }
+    // Claude Code ends a subagent's answer with notes for itself
+    let end = ["\nagentId:", "\n<usage>"].iter().filter_map(|x| output.find(x)).min().unwrap_or(output.len());
+    // … and may frame it: a note up to "The report follows:", then the answer indented by two spaces
+    let answer = match output[..end].strip_prefix("[Subagent hand-back]").and_then(|x| x.split_once("The report follows:\n")) {
+        Some((_, report)) => report.lines().map(|l| l.strip_prefix("  ").unwrap_or(l)).collect::<Vec<_>>().join("\n"),
+        None => output[..end].to_string(),
+    };
+    let title = s["detail"].as_str().filter(|_| !relay).or(s["label"].as_str()).unwrap_or("");
+    Some(json!({"t": "agent", "kind": s["kind"], "id": s["id"], "title": title, "status": s["status"],
+        "startedAt": s["startedAt"], "endedAt": s["endedAt"], "blocks": markdown::blocks(answer.trim(), me)}))
 }
 
 fn render(m: &Value, me: &str) -> Value {
@@ -124,6 +164,9 @@ impl View {
                 if let Some(a) = a.as_object_mut() {
                     let msgs = a.remove("messages");
                     let last = msgs.as_ref().and_then(|m| m.as_array()?.last()?.get("id").cloned());
+                    // model and context of the latest turn
+                    let run = msgs.as_ref().and_then(|m| m.as_array()?.iter().rev().find_map(|m| m.get("run").filter(|r| r.is_object()).cloned()));
+                    a.insert("run".into(), run.unwrap_or(Value::Null));
                     a.insert("lastId".into(), last.unwrap_or(Value::Null));
                 }
             }
@@ -280,5 +323,25 @@ mod tests {
         assert_eq!(r[0]["html"], "😀");
         assert_eq!(r[1]["steps"].as_array().unwrap().len(), 2);
         assert_eq!(r[2]["html"], "b");
+        assert_eq!((r[0]["tone"].is_null(), r[2]["tone"].as_str(), r[2]["label"].as_str()), (true, Some("final"), Some("Final result")));
+    }
+
+    #[test]
+    fn parts_of_a_reply() {
+        let get = |m: &Value| -> Vec<Value> { rows(m, "a").iter().map(|r| serde_json::from_str(r).unwrap()).collect() };
+        let mut m = json!({"id": "1", "role": "assistant", "text": "one\n\ntwo", "steps": [
+            {"id": "s", "kind": "agent", "detail": "Look it up", "status": "done", "offset": 3, "output": "**Found** it\nagentId: x1\n<usage>9</usage>"}]});
+        let r = get(&m);
+        assert_eq!((r[1]["t"].as_str(), r[1]["title"].as_str(), r[1]["blocks"].as_array().unwrap().len()), (Some("agent"), Some("Look it up"), 1));
+        assert!(r[1]["blocks"][0]["html"].as_str().unwrap().ends_with("Found</span> it"));
+        assert_eq!(r[2]["tone"], "final");
+        m["steps"][0]["output"] = json!("[Subagent hand-back] A note. The report follows:\n  pong\n  - a\nagentId: x1");
+        assert_eq!(get(&m)[1]["blocks"][0]["html"], "pong");
+        m["pending"] = json!(true);
+        assert!(get(&m).iter().all(|r| r["tone"].is_null()));
+        // a simple answer needs no label; a plan always has one
+        assert!(get(&json!({"id": "1", "role": "assistant", "text": "hi"}))[0]["label"].is_null());
+        assert_eq!(get(&json!({"id": "1", "role": "assistant", "text": "hi", "mode": "plan"}))[0]["label"], "Plan");
+        assert!(get(&json!({"id": "1", "role": "error", "text": "no"}))[0]["tone"].is_null());
     }
 }
