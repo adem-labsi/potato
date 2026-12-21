@@ -361,6 +361,8 @@ async fn action(Extension(who): Extension<Who>, req: Request) -> Reply {
         "clearLimit" => h.clear_limit(&id)?,
         "secrets" => h.save_secrets(&b)?,
         "stop" => h.stop(user, &id)?,
+        "stopAll" => h.stop_all(user, &id)?,
+        "stopStep" => h.stop_step(user, &id, &s("step"))?,
         "reset" => h.reset_chat(user, &id)?,
         "answer" => h.answer(user, &id, &s("messageId"), &b["answers"])?,
         "send" => {

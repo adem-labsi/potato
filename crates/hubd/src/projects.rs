@@ -162,7 +162,7 @@ async fn git_t(cwd: &Path, a: &[String], secs: u64) -> ProcOut {
     let env = [("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", "true"), ("LC_ALL", "C")];
     let env = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let timeout = Duration::from_secs(secs);
-    proc::run(Spec { cmd: "git", args: a, cwd, env: &env, timeout, cancel: None, on_line: None, on_err: None, max: 2_000_000 }).await
+    proc::run(Spec { cmd: "git", args: a, cwd, env: &env, timeout, cancel: None, on_line: None, on_err: None, max: 2_000_000, stdin: None, pid: None }).await
 }
 async fn git(cwd: &Path, a: &[&str]) -> ProcOut {
     git_t(cwd, &args(a), 120).await

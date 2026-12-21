@@ -2,7 +2,9 @@
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
+use std::sync::atomic::{AtomicU32, Ordering};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
 use tokio::process::Command;
 use tokio::time::{sleep_until, Instant};
 use tokio_util::sync::CancellationToken;
@@ -35,6 +37,10 @@ pub struct Spec<'a> {
     pub on_line: Option<OnLine<'a>>,
     pub on_err: Option<OnLine<'a>>,
     pub max: usize,
+    /// lines to write to the program's input; an empty line, or the sender going away, closes it
+    pub stdin: Option<mpsc::UnboundedReceiver<String>>,
+    /// set to the program's pid once it started
+    pub pid: Option<&'a AtomicU32>,
 }
 
 pub fn args(a: &[&str]) -> Vec<String> {
@@ -103,11 +109,25 @@ impl Lines<'_> {
 }
 
 pub async fn run(s: Spec<'_>) -> ProcOut {
-    let mut child = match command(s.cmd, s.args, s.cwd, s.env).stdin(Stdio::null()).spawn() {
+    let piped = s.stdin.is_some();
+    let mut child = match command(s.cmd, s.args, s.cwd, s.env).stdin(if piped { Stdio::piped() } else { Stdio::null() }).spawn() {
         Ok(c) => c,
         Err(e) => return ProcOut { code: Some(-1), stdout: String::new(), stderr: format!("{}: {e}", s.cmd), killed: None },
     };
     let pid = child.id().unwrap_or(0);
+    if let Some(p) = s.pid {
+        p.store(pid, Ordering::Relaxed);
+    }
+    if let (Some(mut rx), Some(mut input)) = (s.stdin, child.stdin.take()) {
+        tokio::spawn(async move {
+            while let Some(line) = rx.recv().await {
+                if line.is_empty() || input.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                    break;
+                }
+                let _ = input.flush().await;
+            }
+        });
+    }
     let mut so = child.stdout.take().expect("piped");
     let mut se = child.stderr.take().expect("piped");
     let mut out = Lines { buf: vec![], all: vec![], max: s.max, cb: s.on_line };

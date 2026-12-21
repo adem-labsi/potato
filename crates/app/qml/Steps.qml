@@ -20,7 +20,8 @@ Column {
     readonly property int renders: count(s => s.kind === "render")
     readonly property int failed: count(s => s.status === "error")
     readonly property int busy: count(s => s.status === "running")
-    readonly property int others: steps.length - thoughts - commands
+    readonly property int said: count(s => s.kind === "said")
+    readonly property int others: steps.length - thoughts - commands - said
     readonly property real total: steps.length ? (live ? Hub.now : Math.max(...steps.map(s => s.endedAt || s.startedAt))) - Math.min(...steps.map(s => s.startedAt)) : 0
 
     component Pre: Rectangle {
@@ -88,7 +89,7 @@ Column {
             }
             T {
                 id: line
-                text: [[root.thoughts, "thought"], [root.commands, "command"], [root.others, "step"]].filter(x => x[0]).map(x => Hub.plural(x[0], x[1])).join(" · ")
+                text: [[root.said, "message"], [root.thoughts, "thought"], [root.commands, "command"], [root.others, "step"]].filter(x => x[0]).map(x => Hub.plural(x[0], x[1])).join(" · ")
                 color: sum.hovered ? Theme.fg2 : Theme.fgMuted
                 font.pixelSize: Theme.xs
             }
@@ -137,7 +138,10 @@ Column {
                         required property int index
                         readonly property var s: root.steps[index] || ({})
                         readonly property bool thought: s.kind === "thought"
-                        readonly property bool more: !!(s.input || s.output)
+                        // a sub-agent's own words, shown as they are
+                        readonly property bool said: s.kind === "said"
+                        readonly property var progress: s.status === "running" && s.progress ? s.progress : null
+                        readonly property bool more: !said && !!(s.input || s.output)
                         property bool open: !!Hub.openSteps[s.id]
                         width: list.width
                         spacing: 4
@@ -164,8 +168,8 @@ Column {
                                     height: 16
                                     Spinner { visible: item.s.status === "running"; anchors.centerIn: parent }
                                     Icon { visible: item.s.status === "error"; name: "x"; size: 12; color: Theme.danger; anchors.centerIn: parent }
-                                    Icon { visible: item.s.status === "done" && !item.thought; name: "check"; size: 12; color: Theme.ok; anchors.centerIn: parent }
-                                    Rectangle { visible: item.s.status === "done" && item.thought; width: 5; height: 5; radius: 3; color: Theme.relay; anchors.centerIn: parent }
+                                    Icon { visible: item.s.status === "done" && !item.thought && !item.said; name: "check"; size: 12; color: Theme.ok; anchors.centerIn: parent }
+                                    Rectangle { visible: item.s.status === "done" && (item.thought || item.said); width: 5; height: 5; radius: 3; color: item.said ? Theme.agentTone : Theme.relay; anchors.centerIn: parent }
                                 }
                                 Column {
                                     id: texts
@@ -174,14 +178,14 @@ Column {
                                     width: parent.width - 32 - dur.width - 6
                                     T {
                                         width: parent.width
-                                        text: (item.s.label || "") + (item.s.background ? (item.s.status === "running" ? " · in the background" : " · ran in the background") : "")
+                                        text: item.said ? item.s.input || "" : (item.s.label || "") + (item.said ? "" : item.s.background ? (item.s.status === "running" ? " · in the background" : " · ran in the background") : "")
                                         wrapMode: Text.Wrap
                                         font.pixelSize: Theme.xs
                                         font.italic: item.thought
-                                        color: item.thought ? Theme.fgMuted : item.s.kind === "render" ? "#ffd18a" : item.s.status === "running" ? Theme.fg : Theme.fg2
+                                        color: item.said ? Theme.fg2 : item.thought ? Theme.fgMuted : item.s.kind === "render" ? "#ffd18a" : item.s.status === "running" ? Theme.fg : Theme.fg2
                                     }
                                     T {
-                                        visible: !item.open && text !== ""
+                                        visible: !item.open && !item.said && text !== ""
                                         width: parent.width
                                         text: (item.thought ? item.s.input : item.s.detail) || ""
                                         wrapMode: Text.Wrap
@@ -191,13 +195,37 @@ Column {
                                         font.family: item.thought ? Theme.sans : Theme.mono
                                         color: Theme.fgMuted
                                     }
+                                    // how far a render (or anything that says so) got
+                                    Item {
+                                        visible: !!item.progress
+                                        width: parent.width
+                                        height: visible ? 16 : 0
+                                        readonly property var v: item.progress && item.progress.value !== undefined && item.progress.value !== null ? item.progress.value : -1
+                                        Rectangle {
+                                            visible: parent.v >= 0
+                                            y: 5
+                                            width: Math.min(160, parent.width * 0.4)
+                                            height: 4
+                                            radius: 2
+                                            color: Theme.muted
+                                            Rectangle { width: parent.width * Math.max(0, Math.min(1, parent.parent.v)); height: 4; radius: 2; color: item.s.kind === "render" ? Theme.warn : Theme.info }
+                                        }
+                                        T {
+                                            x: parent.v >= 0 ? Math.min(160, parent.width * 0.4) + 8 : 0
+                                            width: parent.width - x
+                                            text: item.progress ? (parent.v >= 0 ? Math.round(parent.v * 100) + "%" : "") + (item.progress.text ? (parent.v >= 0 ? " · " : "") + item.progress.text : "") : ""
+                                            elide: Text.ElideRight
+                                            font.pixelSize: 11
+                                            color: Theme.fg2
+                                        }
+                                    }
                                 }
                                 T {
                                     id: dur
                                     anchors.right: parent.right
                                     anchors.rightMargin: 8
                                     y: 2
-                                    text: item.thought ? "" : Hub.elapsed((item.s.endedAt || Hub.now) - item.s.startedAt)
+                                    text: item.thought || item.said ? "" : Hub.elapsed((item.s.endedAt || Hub.now) - item.s.startedAt)
                                     font.pixelSize: Theme.xs
                                     color: Theme.fgMuted
                                 }

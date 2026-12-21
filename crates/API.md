@@ -45,3 +45,19 @@ A run that hits a rate limit is handed to the next free agent. When no other age
 | `chatOptions {id,model?,effort?,mode?}` | for this chat only; model and effort are for Claude, `mode` is `"plan"` or `""` |
 | `commands {id}` | `{commands:[{name,description,hint,skill}]}`: slash commands and skills the agent knows in this project |
 | `history {id}`, `historyOpen` / `historyDelete {id,chat}` | past chats `[{id,title,at,count}]`. `reset` and `historyOpen` keep the current chat there |
+
+Claude runs as one session per chat (stream-json on stdin). A message sent or queued while it works goes into that
+session at once and Claude reads it at its next step, as its own message (queue items then have `sent: true`).
+`force` / `queueSend` move what the turn waits on to the background instead of ending it. `background {id}` on a busy
+Claude chat works like Ctrl+B in Claude Code: the reply is `{agentId: id}`, the same chat goes on and the result of what
+was moved comes back to it. Stop ends the turn only; messages the session had not read wait again.
+
+| action | |
+|---|---|
+| `stopAll {id}` | end the turn and everything the session runs in the background |
+| `stopStep {id,step}` | stop one background command or sub-agent |
+
+Agents also have `todos [{content,status,activeForm}]` (the agent's to-do list), `procs [{pid,name,command,startedAt,cpu,progress?,text?}]`
+(programs its work started; `progress {value 0..1,text}` for ffmpeg, Blender and anything printing a percentage) and
+`session {background}` or null. Event `{type:"procs",agentId,procs}` updates `procs` live. Background steps carry
+`outputFile` and, while running, `progress`. Programs can report progress by writing to `$AGENT_HUB_PROGRESS/<pid>.log`.

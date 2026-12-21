@@ -180,6 +180,7 @@ impl View {
                     let run = msgs.as_ref().and_then(|m| m.as_array()?.iter().rev().find_map(|m| m.get("run").filter(|r| r.is_object()).cloned()));
                     a.insert("run".into(), run.unwrap_or(Value::Null));
                     a.insert("lastId".into(), last.unwrap_or(Value::Null));
+                    a.insert("work".into(), work(msgs.as_ref().and_then(Value::as_array).map_or(&[][..], Vec::as_slice)));
                 }
             }
         }
@@ -207,6 +208,15 @@ impl View {
         m.and_then(|m| m["text"].as_str()).unwrap_or("").to_string()
     }
 
+    /// One step with all it holds: a sub-agent's words and its own steps, in order.
+    pub fn step(&self, agent: &str, id: &str) -> Value {
+        let msgs = self.state["agents"][agent]["messages"].as_array().map_or(&[][..], Vec::as_slice);
+        let all = || msgs.iter().flat_map(|m| m["steps"].as_array().into_iter().flatten().map(move |s| (m, s)));
+        let Some((m, s)) = all().find(|(_, s)| s["id"] == id) else { return Value::Null };
+        let inner: Vec<&Value> = all().filter(|(_, c)| c["parent"] == id).map(|(_, c)| c).collect();
+        json!({"step": s, "messageId": m["id"], "steps": inner})
+    }
+
     pub fn event(&mut self, ev: Value) -> Vec<Update> {
         match ev["type"].as_str() {
             Some("state") => {
@@ -214,6 +224,12 @@ impl View {
                 self.set_state(ev["state"].take())
             }
             Some("files") => vec![Update::Files],
+            // the programs an agent's work started, with how far a render got
+            Some("procs") => {
+                let Some(a) = self.state["agents"].get_mut(ev["agentId"].as_str().unwrap_or("")) else { return vec![] };
+                a["procs"] = ev["procs"].clone();
+                vec![Update::View(self.summary())]
+            }
             Some(kind @ ("delta" | "step")) => {
                 let (agent, mid) = (ev["agentId"].as_str().unwrap_or(""), &ev["messageId"]);
                 let me = self.me();
@@ -260,6 +276,39 @@ impl View {
             _ => vec![],
         }
     }
+}
+
+/// What an agent started that can go on by itself: sub-agents, background commands and renders, newest last.
+fn work(msgs: &[Value]) -> Value {
+    const KEEP: usize = 30;
+    let mut out: Vec<Value> = vec![];
+    for m in msgs {
+        let steps = m["steps"].as_array().map_or(&[][..], Vec::as_slice);
+        for s in steps {
+            let kind = s["kind"].as_str().unwrap_or("");
+            let running = s["status"] == "running";
+            let sub = s["parent"].is_string();
+            if !(kind == "agent" || s["background"] == true || (!sub && running && matches!(kind, "command" | "render"))) {
+                continue;
+            }
+            let (n, last) = steps.iter().filter(|c| c["parent"] == s["id"]).fold((0, None), |(n, _), c| (n + 1, Some(c)));
+            let output = s["output"].as_str().unwrap_or("");
+            let tail = &output[output.char_indices().rev().nth(400).map_or(0, |(i, _)| i)..];
+            let doing = last.map(|c| if c["kind"] == "said" { &c["input"] } else { &c["label"] });
+            out.push(json!({"id": s["id"], "messageId": m["id"], "kind": kind, "label": s["label"], "detail": s["detail"],
+                "status": s["status"], "background": s["background"] == true, "startedAt": s["startedAt"], "endedAt": s["endedAt"],
+                "progress": s["progress"], "steps": n, "doing": doing, "tail": tail, "parent": s["parent"]}));
+        }
+    }
+    // the running ones are all kept; of the finished, the latest
+    let done = out.iter().filter(|w| w["status"] != "running").count();
+    let mut skip = done.saturating_sub(KEEP);
+    out.retain(|w| {
+        let drop = w["status"] != "running" && skip > 0;
+        skip -= drop as usize;
+        !drop
+    });
+    Value::Array(out)
 }
 
 fn diff(shown: &mut Vec<(Value, Value)>, msgs: &[Value], me: &str, fresh: bool) -> Vec<Value> {
@@ -336,6 +385,29 @@ mod tests {
         assert_eq!(r[1]["steps"].as_array().unwrap().len(), 2);
         assert_eq!(r[2]["html"], "b");
         assert_eq!((r[0]["tone"].is_null(), r[2]["tone"].as_str(), r[2]["label"].as_str()), (true, Some("final"), Some("Final result")));
+    }
+
+    #[test]
+    fn work_and_its_steps() {
+        let mut v = View::default();
+        let msgs = json!([{"id": "1", "role": "assistant", "text": "", "steps": [
+            {"id": "a", "kind": "agent", "label": "Agent", "detail": "Look", "status": "running", "startedAt": 1},
+            {"id": "w", "kind": "said", "parent": "a", "input": "looking", "status": "done", "startedAt": 2},
+            {"id": "b", "kind": "command", "parent": "a", "label": "ls", "status": "done", "startedAt": 3},
+            {"id": "c", "kind": "command", "label": "sleep", "background": true, "status": "running", "startedAt": 4, "output": "tick", "progress": {"value": 0.5}},
+            {"id": "d", "kind": "read", "label": "Read", "status": "done", "startedAt": 5}]}]);
+        let u = v.set_state(state(msgs));
+        let Some(Update::View(s)) = u.last() else { panic!() };
+        let w = s["agents"]["c"]["work"].as_array().unwrap();
+        assert_eq!(w.iter().map(|w| w["id"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "c"]);
+        assert_eq!((w[0]["steps"].as_u64(), w[0]["doing"].as_str()), (Some(2), Some("ls")));
+        assert_eq!((w[1]["tail"].as_str(), w[1]["progress"]["value"].as_f64()), (Some("tick"), Some(0.5)));
+        let d = v.step("c", "a");
+        assert_eq!((d["step"]["detail"].as_str(), d["steps"].as_array().unwrap().len()), (Some("Look"), 2));
+        assert!(v.step("c", "zz").is_null());
+        let u = v.event(json!({"type": "procs", "agentId": "c", "procs": [{"pid": 9, "name": "ffmpeg"}]}));
+        let Some(Update::View(s)) = u.last() else { panic!() };
+        assert_eq!(s["agents"]["c"]["procs"][0]["name"], "ffmpeg");
     }
 
     #[test]

@@ -9,13 +9,15 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
+use tokio::sync::oneshot;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{sleep_until, Instant};
 use tokio_util::sync::CancellationToken;
 
-static LIMIT: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static LIMIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)usage limit|rate[ _-]?limit|hit your limit|limit reached|quota|too many requests|\b429\b|insufficient[_ ]credit|credit balance|overloaded").unwrap()
 });
 static ERROR_FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"error(?:\.error)?="([^"]+)""#).unwrap());
@@ -31,10 +33,21 @@ pub enum ToolEv {
     /// went to the background, then its outcome ("completed", "failed", "killed"…) with what it printed or answered.
     Task { id: String, status: Option<String>, output: String },
     Thought { id: String, text: String, offset: Option<usize> },
+    /// What a sub-agent said while it worked (its chat), under the call that started it.
+    Said { id: String, parent: String, text: String },
+    /// Where a call that went to the background writes its output.
+    OutputFile { id: String, path: String },
 }
 pub trait Sink: Send + Sync {
     fn text(&self, chunk: &str);
     fn tool(&self, ev: ToolEv);
+    /// A message the hub sent while the agent worked reached it (`uuid` as sent). What it writes from now on
+    /// answers that message.
+    fn taken(&self, _uuid: &str) {}
+    /// The session ended: nothing it ran in the background goes on.
+    fn ended(&self) {}
+    /// The session has the turn's message and takes more: what waits to be sent can go now.
+    fn open(&self) {}
 }
 struct Quiet;
 impl Sink for Quiet {
@@ -70,7 +83,20 @@ pub struct Job {
     pub prompt: String,
     pub system: String,
     pub env: Env,
+    /// Stop: Claude ends the turn and keeps what runs in the background; the others end their process
     pub cancel: CancellationToken,
+    /// the CLI's pid, once it started (its process group holds everything the agent runs)
+    pub pid: Option<Arc<AtomicU32>>,
+    /// Claude: the chat this run belongs to. Its process stays while work goes on in the background, and the
+    /// chat's next turns are sent to it.
+    pub slot: Option<String>,
+    /// Claude: called when the session starts a turn by itself (a background task ended)
+    pub auto: Option<Arc<dyn AutoTurn>>,
+}
+
+/// The hub's side of a turn that a session started by itself: where its events go, and who gets its outcome.
+pub trait AutoTurn: Send + Sync {
+    fn start(&self) -> Option<(Arc<dyn Sink>, oneshot::Sender<RunResult>)>;
 }
 
 /// Claude's sign-in is renewed by whichever of its processes needs it first; two at once (a chat and a
@@ -99,30 +125,30 @@ pub async fn run(job: Job, sink: Arc<dyn Sink>) -> RunResult {
 
 async fn run_once(job: Job, sink: Arc<dyn Sink>) -> RunResult {
     match job.kind.as_str() {
-        "claude" => run_claude(job, &*sink).await,
+        "claude" => run_claude(job, sink).await,
         "freebuff" => run_freebuff(job, &*sink, None).await,
         _ => run_opencode(job, &*sink).await,
     }
 }
 
-fn get<'a>(env: &'a Env, k: &str) -> Option<&'a str> {
+pub(crate) fn get<'a>(env: &'a Env, k: &str) -> Option<&'a str> {
     env.iter().rev().find(|(n, v)| n == k && !v.is_empty()).map(|(_, v)| v.as_str())
 }
-fn cwd_of(env: &Env) -> PathBuf {
+pub(crate) fn cwd_of(env: &Env) -> PathBuf {
     get(env, "AGENT_HUB_CWD").map_or_else(|| cfg().workspace.clone(), PathBuf::from)
 }
 /// A short command whose whole output is wanted.
 async fn quick(cmd: &str, a: &[String], env: &Env, secs: u64) -> ProcOut {
     let timeout = Duration::from_secs(secs);
-    proc::run(Spec { cmd, args: a, cwd: &cwd_of(env), env, timeout, cancel: None, on_line: None, on_err: None, max: MAX_BUFFER }).await
+    proc::run(Spec { cmd, args: a, cwd: &cwd_of(env), env, timeout, cancel: None, on_line: None, on_err: None, max: MAX_BUFFER, stdin: None, pid: None }).await
 }
-const MAX_BUFFER: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_BUFFER: usize = 4 * 1024 * 1024;
 
 fn timeout_note() -> String {
     let min = (cfg().agent_timeout.as_secs_f64() / 60.0).round();
     format!("Timed out after {min} min (raise AGENT_TIMEOUT_MIN to allow longer runs).")
 }
-fn killed_note(k: Killed) -> String {
+pub(crate) fn killed_note(k: Killed) -> String {
     match k {
         Killed::Stopped => "Stopped by you.".into(),
         Killed::Timeout => timeout_note(),
@@ -132,12 +158,12 @@ fn exit_text(code: Option<i32>) -> String {
     code.map_or("null".into(), |c| c.to_string())
 }
 /// First non-empty of the candidates, trimmed and shortened.
-fn pick(c: &[&str], n: usize) -> String {
+pub(crate) fn pick(c: &[&str], n: usize) -> String {
     let s = c.iter().find(|s| !s.is_empty()).copied().unwrap_or("");
     head16(s.trim(), n).to_string()
 }
 /// Claude style: "Claude AI usage limit reached|1735689600"
-fn parse_reset(text: &str) -> Option<i64> {
+pub(crate) fn parse_reset(text: &str) -> Option<i64> {
     static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\|(\d{10})\b").unwrap());
     match RE.captures(text) {
         Some(c) => Some(c[1].parse::<i64>().ok()? * 1000),
@@ -173,187 +199,19 @@ fn parse_reset_words<Tz: chrono::TimeZone>(text: &str, now: chrono::DateTime<Tz>
     }
     Some(at.timestamp_millis())
 }
-fn nonempty_str(v: &Value) -> Option<&str> {
+pub(crate) fn nonempty_str(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty())
 }
-fn list(v: &Value) -> &[Value] {
+pub(crate) fn list(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 
 // ---------------------------------------------------------------- Claude Code
-async fn run_claude(job: Job, sink: &dyn Sink) -> RunResult {
-    let mut a = args(&[
-        "-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
-        // without this, thinking blocks arrive empty
-        "--settings", r#"{"showThinkingSummaries":true}"#,
-    ]);
-    a.extend(if job.plan { args(&["--permission-mode", "plan"]) } else { args(&["--dangerously-skip-permissions"]) });
-    let mut opt = |k: &str, v: &str| {
-        if !v.is_empty() {
-            a.extend([k.to_string(), v.to_string()]);
-        }
-    };
-    opt("--model", &job.model);
-    opt("--effort", &job.effort);
-    opt("--resume", job.session.as_deref().unwrap_or(""));
-    opt("--append-system-prompt", &job.system);
-    opt("--mcp-config", get(&job.env, "AGENT_HUB_MCP_CONFIG").unwrap_or(""));
-    if job.fork && job.session.is_some() {
-        a.push("--fork-session".into());
-    }
-    // after `--`, so a message starting with "-" isn't read as an option
-    a.extend(["--".to_string(), job.prompt.clone()]);
-
-    let mut text = String::new();
-    let mut session = job.session.clone();
-    let (mut thoughts, mut result_err, mut result_text) = (0, false, String::new());
-    // text of the current block that already arrived piece by piece
-    let mut streamed = String::new();
-    let (mut model, mut context, mut usage) = (String::new(), 0, None);
-    let (mut blocked, mut resets, mut compacted) = (false, None, false);
-    // the last words of each sub-agent, by the call that started it: its answer once it works in the background
-    let mut said: HashMap<String, String> = HashMap::new();
-    let mut on_line = |line: &str| {
-        let Some(ev) = parse_json::<Value>(line) else { return };
-        if let Some(s) = nonempty_str(&ev["session_id"]) {
-            session = Some(s.into());
-        }
-        let content = list(&ev["message"]["content"]);
-        if ev["type"] == "stream_event" {
-            let e = &ev["event"];
-            if truthy(&ev["parent_tool_use_id"]) {
-                return;
-            }
-            if e["type"] == "message_start" {
-                streamed.clear();
-            } else if let (true, Some(t)) = (e["delta"]["type"] == "text_delta", nonempty_str(&e["delta"]["text"])) {
-                let chunk = format!("{}{t}", if text.is_empty() || !streamed.is_empty() { "" } else { "\n\n" });
-                streamed += t;
-                text += &chunk;
-                sink.text(&chunk);
-            }
-        } else if ev["type"] == "rate_limit_event" {
-            let i = &ev["rate_limit_info"];
-            // one event per kind of limit: a later "allowed" one doesn't lift a limit that was reached
-            if i["status"] == "rejected" && !truthy(&i["isUsingOverage"]) {
-                blocked = true;
-                resets = resets.max(i["resetsAt"].as_i64().map(|s| s * 1000));
-            }
-        } else if ev["subtype"] == "compact_boundary" {
-            compacted = true;
-        } else if ev["type"] == "system" && ev["subtype"] == "task_started" && truthy(&ev["is_backgrounded"]) {
-            if let Some(id) = nonempty_str(&ev["tool_use_id"]) {
-                sink.tool(ToolEv::Task { id: id.into(), status: None, output: String::new() });
-            }
-        } else if ev["type"] == "system" && ev["subtype"] == "task_notification" {
-            if let Some(id) = nonempty_str(&ev["tool_use_id"]) {
-                let out = said.remove(id).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
-                    let file = nonempty_str(&ev["output_file"]).map(task_output).unwrap_or_default();
-                    if file.trim().is_empty() { js_str(&ev["summary"]) } else { file }
-                });
-                sink.tool(ToolEv::Task { id: id.into(), status: Some(js_str(&ev["status"])), output: out });
-            }
-        } else if ev["type"] == "assistant" {
-            // a sub-agent's own words aren't part of the reply; its tool calls are shown as steps
-            let sub = truthy(&ev["parent_tool_use_id"]);
-            let parent = nonempty_str(&ev["parent_tool_use_id"]).map(String::from);
-            let m = &ev["message"];
-            if !sub && m["usage"].is_object() && m["model"] != "<synthetic>" {
-                let n = |k: &str| m["usage"][k].as_i64().unwrap_or(0);
-                model = js_str(&m["model"]);
-                context = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens") + n("output_tokens");
-            }
-            for c in content {
-                match c["type"].as_str() {
-                    Some("thinking") if !sub => {
-                        let t = js_str(&c["thinking"]);
-                        if !t.trim().is_empty() {
-                            sink.tool(ToolEv::Thought { id: format!("thought-{thoughts}"), text: t, offset: None });
-                            thoughts += 1;
-                        }
-                    }
-                    Some("text") if sub => {
-                        if let (Some(p), Some(t)) = (&parent, nonempty_str(&c["text"])) {
-                            said.insert(p.clone(), t.into());
-                        }
-                    }
-                    Some("text") => {
-                        if let Some(t) = nonempty_str(&c["text"]) {
-                            let chunk = match t.strip_prefix(streamed.as_str()).filter(|_| !streamed.is_empty()) {
-                                Some(rest) => rest.to_string(),
-                                None => format!("{}{t}", if text.is_empty() { "" } else { "\n\n" }),
-                            };
-                            streamed.clear();
-                            if !chunk.is_empty() {
-                                text += &chunk;
-                                sink.text(&chunk);
-                            }
-                        }
-                    }
-                    Some("tool_use") if truthy(&c["id"]) => sink.tool(ToolEv::Start {
-                        id: js_str(&c["id"]),
-                        name: c["name"].as_str().unwrap_or("tool").into(),
-                        input: c["input"].clone(),
-                        at: None,
-                        offset: None,
-                        parent: parent.clone(),
-                    }),
-                    _ => {}
-                }
-            }
-        } else if ev["type"] == "user" {
-            for c in content.iter().filter(|c| c["type"] == "tool_result" && truthy(&c["tool_use_id"])) {
-                sink.tool(ToolEv::End { id: js_str(&c["tool_use_id"]), error: truthy(&c["is_error"]), output: output_text(&c["content"]) });
-            }
-        } else if ev["type"] == "result" {
-            result_err = truthy(&ev["is_error"]);
-            let errors: Vec<String> = list(&ev["errors"]).iter().map(js_str).collect();
-            result_text = if ev["result"].is_null() { errors.join("\n") } else { js_str(&ev["result"]) };
-            if !model.is_empty() {
-                let window = ev["modelUsage"][model.as_str()]["contextWindow"].as_i64();
-                let output = ev["usage"]["output_tokens"].as_i64();
-                usage = Some(json!({ "model": model, "context": context, "window": window, "output": output }));
-            }
-        }
-    };
-    let out = proc::run(Spec {
-        cmd: "claude",
-        args: &a,
-        cwd: &cwd_of(&job.env),
-        env: &job.env,
-        timeout: cfg().agent_timeout,
-        cancel: Some(job.cancel),
-        on_line: Some(&mut on_line),
-        on_err: None,
-        max: MAX_BUFFER,
-    })
-    .await;
-
-    let mut r = RunResult { text, session_id: session, usage, ..Default::default() };
-    if let Some(k) = out.killed {
-        r.killed = Some(k);
-        r.error = Some(killed_note(k));
-    } else if result_err || out.code != Some(0) {
-        // not the whole output: every run reports its rate limits there, reached or not
-        let all = format!("{result_text}\n{}", out.stderr);
-        r.limited = blocked || LIMIT.is_match(&all);
-        r.reset_at = parse_reset(&all).or(resets.filter(|_| blocked));
-        r.error = Some(pick(&[&result_text, &out.stderr, &format!("exit code {}", exit_text(out.code))], 2000));
-    } else {
-        r.ok = true;
-        if r.text.is_empty() && result_text.is_empty() && compacted {
-            result_text = "Conversation summarized to free up context.".into();
-        }
-        if r.text.is_empty() && !result_text.is_empty() {
-            sink.text(&result_text);
-            r.text = result_text;
-        }
-    }
-    r
+async fn run_claude(job: Job, sink: Arc<dyn Sink>) -> RunResult {
+    crate::claude::run(job, sink).await
 }
-
 /// The end of what a background task wrote to its output file.
-fn task_output(path: &str) -> String {
+pub fn task_output(path: &str) -> String {
     use std::io::{Read, Seek, SeekFrom};
     const TAIL: u64 = 16_000;
     let Ok(mut f) = fs::File::open(path) else { return String::new() };
@@ -594,6 +452,8 @@ async fn run_opencode(job: Job, sink: &dyn Sink) -> RunResult {
         on_line: Some(&mut on_line),
         on_err: Some(&mut on_err),
         max: MAX_BUFFER,
+        stdin: None,
+        pid: job.pid.as_deref(),
     })
     .await;
 
@@ -644,6 +504,8 @@ async fn check_opencode(model: &str, env: &Env) -> Check {
         on_line: None,
         on_err: Some(&mut on_err),
         max: MAX_BUFFER,
+        stdin: None,
+        pid: None,
     })
     .await;
     if out.code == Some(-1) {
@@ -1078,6 +940,9 @@ async fn check_freebuff(model: &str, env: &Env) -> Check {
         system: String::new(),
         env,
         cancel: CancellationToken::new(),
+        pid: None,
+        slot: None,
+        auto: None,
     };
     let r = run_freebuff(job, &Quiet, Some(Duration::from_secs(120))).await;
     if r.ok {

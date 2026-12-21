@@ -45,6 +45,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "messageText"]
         fn message_text(self: &Backend, agent: &QString, id: &QString) -> QString;
+        /// a step with a sub-agent's words and steps, as JSON (null when it is gone)
+        #[qinvokable]
+        #[cxx_name = "stepDetail"]
+        fn step_detail(self: &Backend, agent: &QString, id: &QString) -> QString;
         #[qinvokable]
         #[cxx_name = "clipboardFiles"]
         fn clipboard_files(self: &Backend) -> QString;
@@ -433,6 +437,11 @@ impl qobject::Backend {
     pub fn message_text(&self, agent: &QString, id: &QString) -> QString {
         let t = VIEW.lock().unwrap().as_ref().map(|v| v.text(&agent.to_string(), &id.to_string()));
         q(&t.unwrap_or_default())
+    }
+
+    pub fn step_detail(&self, agent: &QString, id: &QString) -> QString {
+        let v = VIEW.lock().unwrap().as_ref().map(|v| v.step(&agent.to_string(), &id.to_string()));
+        q(&v.unwrap_or_default().to_string())
     }
 
     pub fn clipboard_files(&self) -> QString {

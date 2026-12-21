@@ -125,6 +125,9 @@ pub struct Conversation {
     /// of a background task or an earlier chat
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// the agent's latest to-do list in this chat
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub todos: Vec<Todo>,
 }
 
 /// Work that waits for an agent's limit to reset.
@@ -147,6 +150,20 @@ pub struct Queued {
     pub text: String,
     #[serde(default)]
     pub files: Vec<FileRef>,
+    /// already handed to the agent's session, which reads it at its next step
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sent: bool,
+}
+
+/// One item of the agent's to-do list (Claude's TodoWrite and the like).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Todo {
+    pub content: String,
+    /// pending, in_progress or completed
+    pub status: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub active_form: String,
 }
 
 /// How the agent works in one chat; empty means the agent's own setting.

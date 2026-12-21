@@ -12,16 +12,29 @@ if [ "$2" = login ]; then
   echo "Open https://claude.example/oauth?x=1 and paste the code"; read code; echo "$code" > "$HOME/code"; exit 0
 fi
 if [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"test"}'; exit 0; fi
-case "$*" in *--input-format*)
+case "$*" in *--replay-user-messages*) ;; *--input-format*)
   read -r ask
   echo '{"type":"control_response","response":{"request_id":"commands","response":{"commands":[{"name":"compact","description":"Free up context","argumentHint":"<instructions>","builtin":true},{"name":"color","description":"x","builtin":true},{"name":"mine","description":"My skill"}]}}}'
   sleep 60;;
 esac
-for last; do :; done
-printf '%s\n' "$@" > "$AGENT_HUB_SCRATCHPAD/args"
-echo "$AGENT_HUB_TOKEN" > "$AGENT_HUB_SCRATCHPAD/token"
-echo "${HUB_SECRET:-none}" > "$AGENT_HUB_SCRATCHPAD/secret"
+# A session: messages arrive on stdin. One that comes while a turn runs waits until the turn's next step
+# (take), as Claude Code does; "send now" cuts a wait short; an interrupt ends the turn.
+S="$AGENT_HUB_SCRATCHPAD"; F="$S/fake-$$"; mkdir -p "$F/pending"
+printf '%s\n' "$@" > "$S/args"
+echo "$AGENT_HUB_TOKEN" > "$S/token"
+echo "${HUB_SECRET:-none}" > "$S/secret"
 say() { echo "{\"type\":\"assistant\",\"session_id\":\"s1\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"$1\"}]}}"; }
+field() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\1/p"; }
+replay() { echo "{\"type\":\"user\",\"session_id\":\"s1\",\"uuid\":\"$1\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"x\"}]}}"; }
+hold() { while [ ! -e "$S/release" ] && [ ! -e "$F/hurry" ]; do sleep 0.1; done; rm -f "$F/hurry"; }
+take() {
+  for f in "$F"/pending/*; do
+    [ -e "$f" ] || continue
+    u=${f##*/}; u=${u#*_}; rm -f "$f"; replay "$u"; say "ok"
+  done
+}
+turn() {
+last="$1"
 case "$last" in
 slow*)
   say "working on it"
@@ -29,7 +42,7 @@ slow*)
   wait; sleep 60;;
 hold*)
   say "holding"
-  while [ ! -e "$AGENT_HUB_SCRATCHPAD/release" ]; do sleep 0.1; done
+  hold; take
   echo '{"type":"result","result":"ok"}';;
 stream*)
   echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":4102444800}}'
@@ -55,7 +68,7 @@ auto*)
 bgwork*)
   t() { echo "{\"type\":\"assistant\",\"parent_tool_use_id\":$1,\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"$2\",\"name\":\"$3\",\"input\":$4}]}}"; }
   r() { echo "{\"type\":\"user\",\"parent_tool_use_id\":$1,\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"$2\",\"content\":\"$3\"}]}}"; }
-  task() { echo "{\"type\":\"system\",\"subtype\":\"$1\",\"tool_use_id\":\"$2\",\"is_backgrounded\":true,\"status\":\"completed\",\"output_file\":\"$3\",\"summary\":\"short\"}"; }
+  task() { echo "{\"type\":\"system\",\"subtype\":\"$1\",\"task_id\":\"task-$2\",\"tool_use_id\":\"$2\",\"is_backgrounded\":true,\"status\":\"completed\",\"output_file\":\"$3\",\"summary\":\"short\"}"; }
   t null b1 Bash '{"command":"sleep 9","run_in_background":true}'; task task_started b1; r null b1 "Command running in background with ID: x"
   t null a1 Agent '{"description":"Look around"}'; task task_started a1; r null a1 "Async agent launched successfully."
   t '"a1"' s1 Bash '{"command":"ls"}'; r '"a1"' s1 "a.txt"
@@ -70,7 +83,8 @@ toolsteer*)
   echo x > "$AGENT_HUB_SCRATCHPAD/tool_started"
   while [ ! -e "$AGENT_HUB_SCRATCHPAD/tool_done" ]; do sleep 0.1; done
   echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"ts1","content":"ok"}]}}'
-  sleep 20
+  take
+  sleep 2
   say "slow final"
   echo '{"type":"result","result":"slow final"}';;
 *)
@@ -82,6 +96,31 @@ toolsteer*)
   say "Done."
   echo '{"type":"result","result":"Done."}';;
 esac
+}
+n=0; job=
+while IFS= read -r line; do
+  case "$line" in
+  *'"type":"user"'*)
+    u=$(field "$line" uuid)
+    if [ -e "$F/busy" ]; then
+      n=$((n + 1)); : > "$F/pending/$(printf %03d $n)_$u"
+      case "$line" in *'"priority":"now"'*) : > "$F/hurry";; esac
+    else
+      t=$(printf '%s' "$line" | sed -n 's/.*"text":"\(.*\)"}\]}.*/\1/p')
+      printf '%s\n' "$t" > "$S/prompt"
+      echo '{"type":"system","subtype":"init","session_id":"s1","capabilities":["interrupt_send_now_v1"]}'; replay "$u"
+      : > "$F/busy"; ( turn "$t"; rm -f "$F/busy" ) &
+      job=$!
+    fi;;
+  *'"subtype":"interrupt"'*)
+    case "$line" in
+    *'"send_now":true'*) : > "$F/hurry";;
+    *) [ -n "$job" ] && kill "$job" 2>/dev/null; job=; rm -f "$F/busy"; echo '{"type":"result","result":"","terminal_reason":"aborted_tools"}';;
+    esac;;
+  *cancel_async_message*) u=$(field "$line" message_uuid); rm -f "$F"/pending/*_"$u";;
+  esac
+done
+wait
 "##;
 const OPENCODE: &str = r##"#!/bin/sh
 case "$*" in *--help*) echo "  --standalone"; exit 0;; esac
@@ -303,7 +342,9 @@ async fn the_whole_server() {
     drop(sse);
     let scratch = srv.dir.join("data/scratchpad/admin/projects/my-cafe/claude");
     let args = fs::read_to_string(scratch.join("args")).unwrap();
-    assert!(args.contains("--append-system-prompt") && args.contains("Project sandbox: \"My Café\"") && args.ends_with("--\nhello\n"));
+    assert!(args.contains("--append-system-prompt") && args.contains("Project sandbox: \"My Café\"") && args.contains("--input-format\nstream-json"));
+    // the message goes in on the session's input
+    assert_eq!(fs::read_to_string(scratch.join("prompt")).unwrap(), "hello\n");
     assert_eq!(fs::read_to_string(scratch.join("secret")).unwrap().trim(), "none");
     let mcp = srv.dir.join(format!("data/mcp/admin-{pid}-claude.claude.json"));
     let blender = fs::read_to_string(&mcp).unwrap();
@@ -313,7 +354,8 @@ async fn the_whole_server() {
     assert_eq!(blender["env"]["BLENDER_MCP_ROOTS"], home.to_str().unwrap());
     assert_eq!(fs::metadata(&mcp).unwrap().permissions().mode() & 0o777, 0o600);
 
-    // ---- stop ends the CLI and what it started, even when that ignores SIGTERM
+    // ---- stop ends the turn; the session then has nothing left to do, and what it left behind ends with it,
+    // even when that ignores SIGTERM
     admin.act(json!({"action":"send","text":"slow please"})).await;
     let pid2 = wait_file(&scratch.join("stubborn")).await;
     assert_eq!(admin.post("/api/action", json!({"action":"send","text":"again"})).await.0, 409);
@@ -344,7 +386,7 @@ async fn the_whole_server() {
         }
     };
     let (_, l) = call(json!({"action":"agents"})).await;
-    assert_eq!((l["agents"][0]["busy"].as_bool(), l["agents"][1]["available"].as_bool()), (Some(true), Some(true)));
+    assert_eq!((l["agents"][0]["busy"].as_bool(), l["agents"][1]["available"].as_bool()), (Some(true), Some(true)), "{l}");
     assert_eq!(call(json!({"action":"send","text":"x"})).await.0, 401);
     assert_eq!(call(json!({"action":"relay","to":"claude","text":"x"})).await.0, 400);
     for (to, said) in [("deepseek", "opencode here"), ("freebuff", "freebuff here")] {
@@ -405,7 +447,8 @@ async fn the_whole_server() {
     let f: Value = admin.get("/api/files?search=OUT").await.json().await.unwrap();
     assert_eq!(f["files"][0]["path"], "projects/my-cafe/out.txt");
 
-    // ---- queue: waiting messages follow on their own, "force" interrupts
+    // ---- queue: Claude reads waiting messages at its next step, each as its own message; "force" doesn't wait
+    // for what the turn waits on
     let state = |a: &'static str| {
         let admin = admin.clone();
         async move { admin.get("/api/state").await.json::<Value>().await.unwrap()["state"]["agents"][a].clone() }
@@ -413,12 +456,27 @@ async fn the_whole_server() {
     let quiet = || async {
         let until = Instant::now() + Duration::from_secs(20);
         while state("claude").await["busy"] == true {
-            assert!(Instant::now() < until, "still busy");
+            assert!(Instant::now() < until, "still busy: {:#}", state("claude").await);
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
     let said = |v: &Value| -> Vec<String> {
         v["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user").map(|m| m["text"].as_str().unwrap().into()).collect()
+    };
+    // the session has them, not yet read
+    let pending = |n: usize| {
+        let scratch = scratch.clone();
+        async move {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                let c: usize = fs::read_dir(&scratch).unwrap().flatten()
+                    .filter(|e| e.file_name().to_string_lossy().starts_with("fake-"))
+                    .map(|e| fs::read_dir(e.path().join("pending")).map(|d| d.count()).unwrap_or(0)).sum();
+                if c == n { break; }
+                assert!(Instant::now() < until, "{c} messages wait in the session, not {n}: {:?}", fs::read_dir(&scratch).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("fake-")).map(|e| (e.file_name(), fs::read_dir(e.path().join("pending")).unwrap().flatten().map(|f| f.file_name()).collect::<Vec<_>>())).collect::<Vec<_>>());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
     };
     fs::remove_file(scratch.join("release")).unwrap();
     admin.act(json!({"action":"send","text":"hold 1"})).await;
@@ -426,19 +484,24 @@ async fn the_whole_server() {
         assert_eq!(admin.act(json!({"action":"send","text":t,"queue":true})).await["queued"], true);
     }
     let q = state("claude").await["queue"].clone();
+    pending(3).await;
     assert_eq!(q.as_array().unwrap().len(), 3);
     assert_eq!(admin.act(json!({"action":"queueRemove","id":"claude","item":q[2]["id"]})).await["text"], "never");
+    pending(2).await;
     fs::write(scratch.join("release"), "").unwrap();
     quiet().await;
     let c = state("claude").await;
-    assert!(said(&c).ends_with(&["hold 1".into(), "second\n\nthird".into()]), "{:?}", said(&c));
+    assert!(said(&c).ends_with(&["hold 1".into(), "second".into(), "third".into()]), "{:#}", c["messages"]);
     assert_eq!(c["queue"], json!([]));
+    // each got its answer, after it
+    let texts: Vec<String> = c["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap_or("").to_string()).collect();
+    assert!(texts.ends_with(&["hold 1".into(), "holding".into(), "second".into(), "ok".into(), "third".into(), "ok".into()]), "{texts:?}");
     fs::remove_file(scratch.join("release")).unwrap();
     admin.act(json!({"action":"send","text":"hold 2"})).await;
     admin.act(json!({"action":"send","text":"later","queue":true})).await;
     admin.act(json!({"action":"send","text":"urgent","force":true})).await;
     quiet().await;
-    assert!(said(&state("claude").await).ends_with(&["hold 2".into(), "later\n\nurgent".into()]));
+    assert!(said(&state("claude").await).ends_with(&["hold 2".into(), "later".into(), "urgent".into()]));
     // Stop keeps waiting messages waiting until the user sends them
     admin.act(json!({"action":"send","text":"hold 3"})).await;
     admin.act(json!({"action":"send","text":"after stop","queue":true})).await;
@@ -460,7 +523,7 @@ async fn the_whole_server() {
     assert_eq!(state("claude").await["queue"].as_array().unwrap().len(), 1);
     admin.act(json!({"action":"send","text":"draft now","force":true})).await;
     quiet().await;
-    assert!(said(&state("claude").await).ends_with(&["hold draft".into(), "waiting one\n\ndraft now".into()]));
+    assert!(said(&state("claude").await).ends_with(&["hold draft".into(), "waiting one\n\ndraft now".into()]), "{:?}", said(&state("claude").await));
     assert_eq!(state("claude").await["queue"], json!([]));
 
     // ---- queue while a tool runs: it goes in as soon as the tool ends, not after the whole turn
@@ -472,15 +535,18 @@ async fn the_whole_server() {
     let until = Instant::now() + Duration::from_secs(10);
     loop {
         let c = state("claude").await;
-        if c["busy"] == false && said(&c).last().map(String::as_str) == Some("steer now") {
+        if said(&c).last().map(String::as_str) == Some("steer now") {
+            // read inside the same turn, which goes on
+            assert_eq!(c["busy"], true, "{c}");
             break;
         }
         assert!(Instant::now() < until, "the queued message waited for the whole turn: {c}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(steer_at.elapsed() < Duration::from_secs(8), "queued message took too long");
-    let args = fs::read_to_string(scratch.join("args")).unwrap();
-    assert!(args.ends_with("--\nsteer now\n"), "{args}");
+    assert!(steer_at.elapsed() < Duration::from_secs(3), "queued message took too long");
+    quiet().await;
+    let texts: Vec<String> = state("claude").await["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap_or("").to_string()).collect();
+    assert!(texts.ends_with(&["toolsteer start".into(), "starting".into(), "steer now".into(), "ok\n\nslow final".into()]), "{texts:?}");
 
     // ---- background commands and sub-agents stay running until their task ends; a sub-agent's steps are its own
     admin.act(json!({"action":"send","text":"bgwork go"})).await;
@@ -512,49 +578,46 @@ async fn the_whole_server() {
     let partial = fs::read_to_string(home.join("partial.txt")).unwrap();
     assert!(partial.contains("partial") && partial.contains("second"), "{partial}");
     let args = fs::read_to_string(scratch.join("args")).unwrap();
-    assert!(args.contains("--resume\ns1\n") && args.ends_with("--\nauto resume\n"), "{args}");
+    assert!(args.contains("--resume\ns1\n"), "{args}");
+    assert_eq!(fs::read_to_string(scratch.join("prompt")).unwrap(), "auto resume\n");
     for id in ["deepseek", "freebuff"] {
         admin.act(json!({"action":"enable","id":id,"enabled":true})).await;
     }
 
-    // ---- background: a new task, and a running turn moved out of the chat
+    // ---- background: a new task beside the chat; and "To background" on a running turn works as Ctrl+B in Claude
+    // Code: what the turn waits on goes on in the background, and the same chat is free again
     let t = admin.act(json!({"action":"send","text":"hold in the back","background":true})).await["agentId"].as_str().unwrap().to_string();
     assert!(t.starts_with("claude~"));
     assert_eq!(state("claude").await["busy"], false);
     admin.act(json!({"action":"send","text":"hold moved"})).await;
-    let args = || fs::read_to_string(scratch.join("args")).unwrap_or_default();
-    while !args().ends_with("hold moved\n") {
+    let prompt = || fs::read_to_string(scratch.join("prompt")).unwrap_or_default();
+    while prompt() != "hold moved\n" {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let moved = admin.act(json!({"action":"background","id":"claude"})).await["agentId"].as_str().unwrap().to_string();
-    let c = state("claude").await;
-    assert!(c["busy"] == false && !said(&c).contains(&"hold moved".into()));
-    admin.act(json!({"action":"send","text":"meanwhile"})).await;
+    assert_eq!(moved, "claude");
     quiet().await;
-    assert!(args().contains("--resume\ns1\n") && args().contains("--fork-session\n"));
-    let all: Value = admin.get("/api/state").await.json().await.unwrap();
-    for (id, title) in [(&t, "hold in the back"), (&moved, "hold moved")] {
-        let a = &all["state"]["agents"][id.as_str()];
-        assert_eq!((a["busy"].as_bool(), a["task"].as_str()), (Some(true), Some(title)), "{a}");
-    }
+    // the hub's request to the agent isn't shown as the user's words
+    let c = state("claude").await;
+    assert_eq!(said(&c).last().map(String::as_str), Some("hold moved"), "{c}");
+    let a = &admin.get("/api/state").await.json::<Value>().await.unwrap()["state"]["agents"][t.as_str()];
+    assert_eq!((a["busy"].as_bool(), a["task"].as_str()), (Some(true), Some("hold in the back")), "{a}");
     assert_eq!(admin.post("/api/action", json!({"action":"taskClose","id":t})).await.0, 400);
     fs::write(scratch.join("release"), "").unwrap();
     assert_eq!(admin.answer(&t).await["text"], "holding");
-    assert_eq!(admin.answer(&moved).await["text"], "holding");
     assert_eq!(admin.post("/api/action", json!({"action":"send","text":"x","agentId":"claude~none"})).await.0, 409);
     tokio::time::sleep(Duration::from_millis(100)).await;
     admin.act(json!({"action":"taskClose","id":t})).await;
-    admin.act(json!({"action":"taskOpen","id":moved})).await;
     let all: Value = admin.get("/api/state").await.json().await.unwrap();
     assert_eq!(all["state"]["agents"].as_object().unwrap().len(), 3);
-    assert_eq!(said(&state("claude").await), ["hold moved"]);
 
     // ---- past chats
     let past = admin.act(json!({"action":"history","id":"claude"})).await["chats"].clone();
     let titles: Vec<&str> = past.as_array().unwrap().iter().map(|c| c["title"].as_str().unwrap()).collect();
-    assert!(titles.len() == 2 && titles.contains(&"hold in the back") && titles.contains(&"hello"), "{titles:?}");
+    assert_eq!(titles, ["hold in the back"]);
     admin.act(json!({"action":"reset","id":"claude"})).await;
     assert_eq!(state("claude").await["messages"], json!([]));
+    let past = admin.act(json!({"action":"history","id":"claude"})).await["chats"].clone();
     let old = past.as_array().unwrap().iter().find(|c| c["title"] == "hello").unwrap();
     admin.act(json!({"action":"historyOpen","id":"claude","chat":old["id"]})).await;
     assert_eq!(said(&state("claude").await)[0], "hello");
@@ -562,9 +625,9 @@ async fn the_whole_server() {
         assert_eq!(admin.post("/api/action", json!({"action":"historyOpen","id":"claude","chat":bad})).await.0, 400, "{bad}");
     }
     let past = admin.act(json!({"action":"history","id":"claude"})).await["chats"].clone();
-    assert_eq!(past.as_array().unwrap().len(), 2);
+    assert_eq!(past.as_array().unwrap().len(), 1);
     admin.act(json!({"action":"historyDelete","id":"claude","chat":past[0]["id"]})).await;
-    assert_eq!(admin.act(json!({"action":"history","id":"claude"})).await["chats"].as_array().unwrap().len(), 1);
+    assert_eq!(admin.act(json!({"action":"history","id":"claude"})).await["chats"].as_array().unwrap().len(), 0);
 
     // ---- files
     let raw = "/api/files/raw?path=projects/my-cafe/sub/v.mp4";

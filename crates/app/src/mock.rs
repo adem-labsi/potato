@@ -53,11 +53,16 @@ fn sample(dir: &Path) -> Value {
         {"id": "s6a", "kind": "command", "label": "Reading the price list", "detail": "cat prices.csv", "parent": "s6", "status": "done", "startedAt": t - 186_000, "endedAt": t - 185_000, "offset": 0, "input": "cat prices.csv", "output": "item,price"},
         {"id": "s6b", "kind": "command", "label": "Watching the export", "detail": "tail -f export.log", "background": true, "status": "running", "startedAt": t - 150_000, "offset": 0, "input": "tail -f export.log"},
         {"id": "s7", "kind": "relay", "label": "Messaging deepseek", "detail": "waiting for its reply", "status": "done", "startedAt": t - 188_000, "endedAt": t - 180_000, "offset": at("\n\n| Item"), "output": "Row 14 lacks the stock column."},
-        {"id": "s5", "kind": "command", "label": "Ran a command", "detail": "python3 fix.py", "status": "done", "startedAt": t - 188_000, "endedAt": t - 187_000, "offset": at("\n\n| Item"), "input": "python3 fix.py"}
+        {"id": "s5", "kind": "command", "label": "Ran a command", "detail": "python3 fix.py", "status": "done", "startedAt": t - 188_000, "endedAt": t - 187_000, "offset": at("\n\n| Item"), "input": "python3 fix.py"},
+        {"id": "s8", "kind": "agent", "label": "Running a sub-agent", "detail": "Write the flyer text", "background": true, "status": "running", "startedAt": t - 90_000, "offset": REPLY.encode_utf16().count(), "input": "Write a short, friendly flyer text for the garden shop's opening. Use the price list in prices.csv."},
+        {"id": "s8a", "kind": "said", "label": "Said", "parent": "s8", "status": "done", "startedAt": t - 88_000, "endedAt": t - 88_000, "offset": 0, "input": "I'll read the price list first, then draft three headlines."},
+        {"id": "s8b", "kind": "command", "label": "Reading the price list", "detail": "head -20 prices.csv", "parent": "s8", "status": "done", "startedAt": t - 87_000, "endedAt": t - 86_000, "offset": 0, "input": "head -20 prices.csv", "output": "item,price,stock\nLavender,4.50,120"},
+        {"id": "s8c", "kind": "said", "label": "Said", "parent": "s8", "status": "done", "startedAt": t - 60_000, "endedAt": t - 60_000, "offset": 0, "input": "Lavender and the watering cans sell best, so the headline leads with them."},
+        {"id": "s9", "kind": "render", "label": "Rendering the flyer animation", "detail": "ffmpeg -i flyer_%04d.png -c:v libx264 flyer.mp4", "background": true, "status": "running", "startedAt": t - 70_000, "offset": REPLY.encode_utf16().count(), "input": "ffmpeg -i flyer_%04d.png -c:v libx264 flyer.mp4", "output": "frame=  412 fps= 31 q=28.0 size=    1024kB time=00:00:13.73 bitrate= 610.9kbits/s speed=1.03x", "progress": {"value": 0.46, "text": "00:13 of 00:30 · 1.03x"}}
     ]);
     let agent = |id: &str, name: &str, model: &str, connected: bool, enabled: bool, messages: Value| {
         json!({"id": id, "kind": id, "name": name, "model": model, "enabled": enabled, "connected": connected, "connectInfo": if connected { "Connected: replied in 2.1 s" } else { "Not connected yet" },
-            "lastCheck": t, "limitedUntil": null, "busy": false, "queue": [], "options": {"model": "", "effort": "", "mode": ""}, "sessionId": null, "messages": messages, "apps": ["wordcraft", "gridcraft", "filmcraft", "photocraft"], "connectors": ["openart"], "activity": null})
+            "lastCheck": t, "limitedUntil": null, "busy": false, "queue": [], "options": {"model": "", "effort": "", "mode": ""}, "sessionId": null, "messages": messages, "apps": ["wordcraft", "gridcraft", "filmcraft", "photocraft"], "connectors": ["openart"], "activity": null, "todos": [], "procs": [], "session": null})
     };
     let claude = json!([
         {"id": "m0", "role": "system", "text": "Claude Code took over: OpenCode · DeepSeek reached its limit.", "at": t - 420_000},
@@ -74,8 +79,17 @@ fn sample(dir: &Path) -> Value {
         {"id": "d2", "role": "assistant", "text": "Row 14 lacks the stock column. Everything else adds up: 42 items, **1,284.50 €** in total.\n\n![poster](/users/ann/projects/garden-shop/poster.png)", "at": t - 186_000, "note": "Stopped by you."},
         {"id": "d3", "role": "error", "text": "The provider answered 429: too many requests. Trying again in 20 s.", "at": t - 90_000}
     ]);
+    let mut claude_agent = agent("claude", "Claude Code", "opus", true, true, claude);
+    claude_agent["todos"] = json!([
+        {"content": "Make the poster", "status": "completed", "activeForm": "Making the poster"},
+        {"content": "Make the price list", "status": "completed", "activeForm": "Making the price list"},
+        {"content": "Write the flyer", "status": "in_progress", "activeForm": "Writing the flyer"},
+        {"content": "Render the flyer animation", "status": "pending", "activeForm": "Rendering the flyer animation"}]);
+    claude_agent["procs"] = json!([{"pid": 4242, "name": "ffmpeg", "command": "ffmpeg -i flyer_%04d.png -c:v libx264 flyer.mp4", "startedAt": t - 70_000, "cpu": 312.0,
+        "progress": {"value": 0.46, "text": "00:13 of 00:30 · 1.03x"}}]);
+    claude_agent["session"] = json!({"background": 2});
     json!({
-        "agents": {"claude": agent("claude", "Claude Code", "opus", true, true, claude), "opencode": agent("opencode", "OpenCode · DeepSeek", "opencode/deepseek-v4-flash-free", true, true, deepseek), "freebuff": agent("freebuff", "Freebuff", "", false, false, json!([]))},
+        "agents": {"claude": claude_agent, "opencode": agent("opencode", "OpenCode · DeepSeek", "opencode/deepseek-v4-flash-free", true, true, deepseek), "freebuff": agent("freebuff", "Freebuff", "", false, false, json!([]))},
         "order": ["claude", "opencode", "freebuff"], "activeId": "claude", "hasClaudeToken": true, "teamMode": true,
         "connectors": [
             {"id": "openart", "name": "OpenArt", "url": "https://mcp.openart.ai/mcp", "site": "https://openart.ai", "purpose": "Generate images and videos with OpenArt models; manage your OpenArt projects and library.", "connected": true, "connectedAt": t},

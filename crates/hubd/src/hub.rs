@@ -3,6 +3,7 @@
 //! Everything lives behind one mutex that is never held across an await. Live events are sent while holding it,
 //! so a stream can take a snapshot and know exactly which events came before it.
 use crate::artcraft::{self, APPS};
+use crate::claude;
 use crate::config::{cfg, var};
 use crate::connectors;
 use crate::connectors_list::CONNECTORS;
@@ -21,6 +22,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::broadcast::{self, error::TryRecvError};
@@ -92,8 +94,6 @@ struct Running {
     act: Activity,
     /// ids of the steps in progress, oldest first
     steps: Vec<String>,
-    /// ids of the steps still working in the background after their call returned
-    tasks: Vec<String>,
 }
 
 struct Job {
@@ -141,6 +141,24 @@ struct Inner {
     /// runs paused after their active tool calls finished so a queued message can go next
     steering: HashSet<Key>,
     jobs: HashMap<String, Job>,
+    /// the CLI process of each run or Claude session, for its renders and other programs
+    pids: HashMap<Key, Arc<AtomicU32>>,
+    /// a Claude session's token for `agent-hub`, kept for its later turns
+    tokens: HashMap<Key, String>,
+    /// messages of the hub's own to a session (not the user's words)
+    notes: HashSet<String>,
+    /// Claude chats whose session is starting: a message for them waits for it instead of ending the run
+    opening: HashMap<Key, bool>,
+    /// what was last reported about each chat's running programs
+    procs: HashMap<Key, String>,
+}
+
+/// The name of a chat's Claude session.
+fn slot(k: &Key) -> String {
+    format!("{}\n{}\n{}", k.0, k.1, k.2)
+}
+fn live_session(k: &Key) -> Option<Arc<claude::Session>> {
+    claude::session(&slot(k))
 }
 
 pub struct Hub {
@@ -188,8 +206,11 @@ fn parse_conversation(v: &Value) -> (Conversation, bool) {
         queue: serde_json::from_value(v["queue"].clone()).unwrap_or_default(),
         resume: serde_json::from_value(v["resume"].clone()).ok().filter(|_| v["resume"].is_object()),
         title: v["title"].as_str().map(Into::into),
+        todos: serde_json::from_value(v["todos"].clone()).unwrap_or_default(),
         ..Default::default()
     };
+    // a session that took them is gone after a restart: they wait again
+    c.queue.iter_mut().for_each(|q| q.sent = false);
     for m in v["messages"].as_array().into_iter().flatten() {
         match ChatMessage::deserialize_value(m) {
             Some(mut m) => {
@@ -425,6 +446,15 @@ fn archive(user: &str, project: &str, agent: &str, c: &Conversation) -> Res<()> 
         .and_then(|_| write_atomic(&dir.join(format!("{}.json", Uuid::new_v4())), &pretty(&c), 0o644))
         .map_err(|e| format!("The chat could not be kept, so nothing was changed: {e}"))
 }
+/// A message as the agent gets it: with the paths of the attached files.
+fn prompt_of(user: &str, text: &str, files: &[FileRef]) -> String {
+    if files.is_empty() {
+        return text.to_string();
+    }
+    let home = user_dir(user);
+    let list: Vec<String> = files.iter().map(|f| format!("- {}/{}", home.display(), f.path)).collect();
+    format!("{text}\n\nAttached files:\n{}", list.join("\n"))
+}
 /// First line of a message, shortened.
 fn title_of(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Chat");
@@ -490,6 +520,11 @@ impl Hub {
                 moved: HashMap::new(),
                 forced: HashSet::new(),
                 steering: HashSet::new(),
+                pids: HashMap::new(),
+                tokens: HashMap::new(),
+                notes: HashSet::new(),
+                opening: HashMap::new(),
+                procs: HashMap::new(),
                 jobs: HashMap::new(),
             }),
             events: broadcast::channel(4096).0,
@@ -546,8 +581,82 @@ impl Hub {
                 }
                 drop(g);
                 self.resume_ready();
+                self.watch();
             }
         });
+    }
+
+    /// Looks at what the agents' programs are doing: renders with their progress, and the output of commands
+    /// running in the background. Shown live beside the chat.
+    fn watch(&'static self) {
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if BUSY.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // (chat, message, step, output file) of each command running in the background
+        type Out = (Key, String, String, String);
+        let (roots, outs): (Vec<(Key, u32)>, Vec<Out>) = {
+            let g = lock(&self.inner);
+            let roots = g.pids.iter().map(|(k, p)| (k.clone(), p.load(Ordering::Relaxed))).filter(|x| x.1 > 1).collect();
+            let mut outs = vec![];
+            for (user, chats) in &g.chats {
+                for (ck, c) in chats {
+                    let (project, agent) = ck.split_once('/').unwrap_or((PERSONAL_ID, ck.as_str()));
+                    let k = key(user, project, agent);
+                    for m in c.messages.iter().rev().take(DETAILED_MESSAGES) {
+                        for s in m.steps.iter().flatten().filter(|s| s.background && s.status == "running") {
+                            if let Some(f) = s.extra.get("outputFile").and_then(Value::as_str) {
+                                outs.push((k.clone(), m.id.clone(), s.id.clone(), f.to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+            (roots, outs)
+        };
+        tokio::task::spawn_blocking(move || {
+            let procs: Vec<(Key, Vec<Value>)> = roots.iter().map(|(k, pid)| (k.clone(), crate::monitor::scan(*pid))).collect();
+            let tails: Vec<(Out, String, Option<Value>)> = outs
+                .into_iter()
+                .filter_map(|o| {
+                    let (t, p) = crate::monitor::output_progress(Path::new(&o.3))?;
+                    Some((o, t, p))
+                })
+                .collect();
+            self.watched(procs, tails);
+            BUSY.store(false, Ordering::Release);
+        });
+    }
+    fn watched(&self, procs: Vec<(Key, Vec<Value>)>, tails: Vec<((Key, String, String, String), String, Option<Value>)>) {
+        let mut g = lock(&self.inner);
+        let seen: Vec<Key> = procs.iter().map(|p| p.0.clone()).collect();
+        let gone: Vec<Key> = g.procs.keys().filter(|k| !seen.contains(k)).cloned().collect();
+        for (k, list) in procs.into_iter().chain(gone.into_iter().map(|k| (k, vec![]))) {
+            let text = json!(list).to_string();
+            if g.procs.get(&k).map_or(list.is_empty(), |t| *t == text) {
+                continue;
+            }
+            if list.is_empty() {
+                g.procs.remove(&k);
+            } else {
+                g.procs.insert(k.clone(), text);
+            }
+            self.live(&k, json!({ "type": "procs", "agentId": k.2, "procs": list }));
+        }
+        for ((k, mid, sid, _), out, progress) in tails {
+            let act = g.running.get(&k).map(|r| json!(r.act)).unwrap_or(Value::Null);
+            let Some(s) = g.message(&k, &mid).and_then(|m| m.steps.as_mut()?.iter_mut().find(|s| s.id == sid)) else { continue };
+            if s.status != "running" || (s.output.as_deref() == Some(out.as_str()) && s.extra.get("progress") == progress.as_ref()) {
+                continue;
+            }
+            s.output = Some(out);
+            match progress {
+                Some(p) => s.extra.insert("progress".into(), p),
+                None => s.extra.remove("progress"),
+            };
+            let ev = json!({ "type": "step", "agentId": k.2, "messageId": mid, "step": s.clone(), "activity": act });
+            self.live(&k, ev);
+        }
     }
 
     /// Start every paused run whose agent is free again (its limit reset or was cleared).
@@ -725,6 +834,10 @@ impl Hub {
             v["id"] = json!(id);
             v["options"] = json!(c.map(|c| c.options.clone()).unwrap_or_default());
             v["queue"] = json!(c.map_or(&[][..], |c| &c.queue));
+            v["todos"] = json!(c.map_or(&[][..], |c| &c.todos));
+            // renders and encodes running now, and whether a session goes on with work in the background
+            v["procs"] = k.as_ref().and_then(|k| g.procs.get(k)).and_then(|t| parse_json::<Value>(t)).unwrap_or(json!([]));
+            v["session"] = json!(k.as_ref().and_then(live_session).map(|s| json!({ "background": s.background_count() })));
             if is_task(id) {
                 v["failed"] = c.and_then(|c| c.messages.last()).is_some_and(|m| m.role == "error" || m.role == "system").into();
                 v["task"] = json!(c.and_then(|c| c.title.as_deref()).unwrap_or("Task"));
@@ -944,9 +1057,42 @@ impl Hub {
         let name = &g.agent(id)?.name;
         let c = g.controllers.get(&k);
         c.ok_or_else(|| format!("{name} is not running anything for you."))?.cancel();
+        // messages the session had not read yet wait for the user again, as after Esc in Claude Code
+        if let Some(s) = live_session(&k) {
+            for q in g.conv(user, &project, id).queue.iter_mut().filter(|q| q.sent) {
+                s.take_back(&q.id);
+                q.sent = false;
+            }
+            self.user_changed(&mut g, user);
+        }
         g.forced.remove(&k);
         g.steering.remove(&k);
         Ok(())
+    }
+    /// Stop the turn and everything the agent runs in the background for this chat.
+    pub fn stop_all(&self, user: &str, id: &str) -> Res<()> {
+        let project = selected(user)?.id;
+        let mut g = lock(&self.inner);
+        g.agent(id)?;
+        let k = key(user, &project, id);
+        if let Some(c) = g.controllers.get(&k) {
+            c.cancel();
+        }
+        if let Some(s) = live_session(&k) {
+            s.end();
+        }
+        g.forced.remove(&k);
+        g.steering.remove(&k);
+        Ok(())
+    }
+    /// Stop one command or sub-agent that runs in the background, by its step.
+    pub fn stop_step(&self, user: &str, id: &str, step: &str) -> Res<()> {
+        let project = selected(user)?.id;
+        lock(&self.inner).agent(id)?;
+        match live_session(&key(user, &project, id)) {
+            Some(s) if s.stop_task(step) => Ok(()),
+            _ => Err("That is not running any more.".into()),
+        }
     }
 
     pub fn reset_chat(&self, user: &str, id: &str) -> Res<()> {
@@ -955,6 +1101,10 @@ impl Hub {
         g.agent(id)?;
         if g.busy.contains(&key(user, &project, id)) {
             return Err("Agent is busy".into());
+        }
+        // a new chat is a new session: what the old one ran in the background ends with it
+        if let Some(s) = live_session(&key(user, &project, id)) {
+            s.end();
         }
         // the old chat stays available under "Past chats"
         let old = g.conv(user, &project, id).clone();
@@ -1004,16 +1154,28 @@ impl Hub {
             self.begin(&mut g, user, text, files, project, &id)?;
             return Ok((id, false));
         }
-        let waiting = g.busy.contains(&k) || g.conv(user, &project.id, &id).resume.is_some();
+        let busy_here = g.busy.contains(&k);
+        let waiting = busy_here || g.conv(user, &project.id, &id).resume.is_some();
         if waiting && how != Delivery::Now {
             let q = &mut g.conv(user, &project.id, &id).queue;
             if q.len() >= MAX_QUEUE {
                 return Err("Too many messages are waiting already.".into());
             }
-            let item = Queued { id: Uuid::new_v4().to_string(), text: text.into(), files };
+            let mut item = Queued { id: Uuid::new_v4().to_string(), text: text.into(), files, sent: false };
+            // Claude reads it at its next step, as in its terminal; "Send now" moves what it waits on to the background
+            if busy_here {
+                if let Some(s) = live_session(&k) {
+                    item.sent = s.say(&item.id, &prompt_of(user, text, &item.files), how == Delivery::Force);
+                }
+            }
+            let sent = item.sent;
             q.push(item);
-            if how == Delivery::Force {
-                self.interrupt(&mut g, &k);
+            if how == Delivery::Force && !sent {
+                // a Claude session about to start takes it as soon as it can, without ending the run
+                match g.opening.get_mut(&k) {
+                    Some(now) => *now = true,
+                    None => self.interrupt(&mut g, &k),
+                }
             }
             self.user_changed(&mut g, user);
             return Ok((id, true));
@@ -1024,7 +1186,7 @@ impl Hub {
             if q.len() >= MAX_QUEUE {
                 return Err("Too many messages are waiting already.".into());
             }
-            q.push(Queued { id: Uuid::new_v4().to_string(), text: text.into(), files });
+            q.push(Queued { id: Uuid::new_v4().to_string(), text: text.into(), files, sent: false });
             g.forced.insert(k.clone());
             self.advance(&mut g, &k, &project, true);
             self.user_changed(&mut g, user);
@@ -1059,6 +1221,17 @@ impl Hub {
         if c.queue.is_empty() || !(forced || went_well && !asks) {
             return;
         }
+        // a Claude session that already holds some of them reads them itself, in a turn of its own; otherwise
+        // they go out together as one new message
+        if let Some(s) = live_session(k).filter(|_| c.queue.iter().any(|q| q.sent)) {
+            for q in c.queue.iter_mut().filter(|q| !q.sent) {
+                q.sent = s.say(&q.id, &prompt_of(&k.0, &q.text, &q.files), forced);
+            }
+            if c.queue.iter().all(|q| q.sent) {
+                return;
+            }
+        }
+        c.queue.iter_mut().for_each(|q| q.sent = false);
         // everything that waited goes out together, in the order it was written, as Claude Code does
         let all = std::mem::take(&mut c.queue);
         let text = all.iter().map(|q| q.text.as_str()).collect::<Vec<_>>().join("\n\n");
@@ -1080,8 +1253,20 @@ impl Hub {
             return Err(format!("{} is not available right now.", g.agent(id)?.name));
         }
         let k = key(user, &project.id, id);
-        if !g.conv(user, &project.id, id).queue.iter().any(|x| x.id == item) {
+        let Some(q) = g.conv(user, &project.id, id).queue.iter_mut().find(|x| x.id == item) else {
             return Err("That message was already sent.".into());
+        };
+        if let Some(s) = live_session(&k) {
+            // the agent stops waiting on what it runs (that goes on in the background) and reads it now
+            if q.sent {
+                s.hurry(item);
+            } else {
+                q.sent = s.say(item, &prompt_of(user, &q.text, &q.files), true);
+            }
+            if q.sent {
+                self.user_changed(&mut g, user);
+                return Ok(());
+            }
         }
         if g.busy.contains(&k) {
             self.interrupt(&mut g, &k);
@@ -1100,6 +1285,11 @@ impl Hub {
         let q = &mut g.conv(user, &project, id).queue;
         let i = q.iter().position(|x| x.id == item).ok_or("That message was already sent.")?;
         let x = q.remove(i);
+        if x.sent {
+            if let Some(s) = live_session(&key(user, &project, id)) {
+                s.take_back(&x.id);
+            }
+        }
         self.user_changed(&mut g, user);
         Ok(x)
     }
@@ -1119,10 +1309,20 @@ impl Hub {
         let mut g = lock(&self.inner);
         let a = g.agent(id)?.clone();
         no_freebuff(&a)?;
+        let k = key(user, &project.id, id);
+        // Claude: as Ctrl+B in its terminal, what it waits on goes on in the background and the chat goes on;
+        // the result comes back to this chat when it ends
+        if let (true, Some(s)) = (g.busy.contains(&k), live_session(&k)) {
+            let uuid = Uuid::new_v4().to_string();
+            let note = "(The user moved what you are waiting on to the background. Do not wait for it: carry on with what does not need its result, or end your turn if nothing does. Its result comes to you when it ends.)";
+            if s.say(&uuid, note, true) {
+                g.notes.insert(uuid);
+                return Ok(id.to_string());
+            }
+        }
         if is_task(id) {
             return Err("It already runs in the background.".into());
         }
-        let k = key(user, &project.id, id);
         let reply = g.running.get(&k).map(|r| r.act.message_id.clone()).ok_or_else(|| format!("{} is not running anything for you.", a.name))?;
         let msgs = &g.conv(user, &k.1, id).messages;
         let i = msgs.iter().position(|m| m.id == reply).filter(|i| *i > 0).ok_or("That reply is no longer in the chat.")?;
@@ -1251,6 +1451,9 @@ impl Hub {
             return Err(format!("{} is still answering in the current chat.", g.agent(id)?.name));
         }
         archive(user, project, id, g.conv(user, project, id))?;
+        if let Some(s) = live_session(&key(user, project, id)) {
+            s.end();
+        }
         c.title = None;
         *g.conv(user, project, id) = c;
         Ok(())
@@ -1270,16 +1473,13 @@ impl Hub {
 
     async fn turn(&'static self, mut k: Key, text: String, files: Vec<FileRef>, project: Project, mut reply: String, plan: bool) {
         let user = k.0.clone();
-        let mut prompt = text.clone();
-        if !files.is_empty() {
-            let home = user_dir(&user);
-            let list: Vec<String> = files.iter().map(|f| format!("- {}/{}", home.display(), f.path)).collect();
-            prompt = format!("{text}\n\nAttached files:\n{}", list.join("\n"));
-        }
+        let prompt = prompt_of(&user, &text, &files);
         let mut tried = HashSet::new();
         loop {
             tried.insert(k.2.clone());
-            let r = self.execute(&k, &prompt, &reply, Role::Lead, &project, plan).await;
+            let (r, last) = self.execute(&k, &prompt, &reply, Role::Lead, &project, plan).await;
+            // messages the agent read while it worked each got a reply of their own: the outcome is the last one's
+            reply = last;
             let mut g = lock(&self.inner);
             k = g.moved.remove(&reply).unwrap_or(k);
             g.busy.remove(&k);
@@ -1411,22 +1611,31 @@ impl Hub {
         }
     }
 
-    /// Runs one agent turn for a user, tracking tool calls as steps and live activity.
-    async fn execute(&'static self, k: &Key, prompt: &str, reply: &str, role: Role, project: &Project, plan: bool) -> RunResult {
+    /// Runs one agent turn for a user, tracking tool calls as steps and live activity. Returns the outcome and the
+    /// reply it belongs to (a message the agent read while it worked starts a new reply).
+    async fn execute(&'static self, k: &Key, prompt: &str, reply: &str, role: Role, project: &Project, plan: bool) -> (RunResult, String) {
         let (user, _, agent) = k;
         let t0 = now_ms();
         let cancel = CancellationToken::new();
-        let token = hex(&random::<24>());
-        let (a, session, fork, options) = {
+        let live = live_session(k);
+        let (a, session, fork, options, token, pid) = {
             let mut g = lock(&self.inner);
             let Some(a) = g.data.agents.get(base(agent)).cloned() else {
-                return RunResult { error: Some(format!("Unknown agent {agent}")), ..Default::default() };
+                return (RunResult { error: Some(format!("Unknown agent {agent}")), ..Default::default() }, reply.into());
             };
             let act = Activity { message_id: reply.into(), started_at: t0, phase: "starting", label: "Starting…".into(), kind: None, step_started_at: t0 };
-            g.running.insert(k.clone(), Running { act, steps: vec![], tasks: vec![] });
+            g.running.insert(k.clone(), Running { act, steps: vec![] });
             g.controllers.insert(k.clone(), cancel.clone());
+            if a.kind == "claude" && role == Role::Lead {
+                g.opening.insert(k.clone(), false);
+            }
+            // a Claude session that goes on keeps its token, so `agent-hub` works in its later turns
+            let kept = g.tokens.get(k).filter(|t| live.is_some() && g.run_tokens.contains_key(*t)).cloned();
+            let token = kept.unwrap_or_else(|| hex(&random::<24>()));
             let ctx = RunContext { user: user.clone(), agent: agent.clone(), project: k.1.clone(), role, reply: reply.into() };
             g.run_tokens.insert(token.clone(), ctx);
+            let pid = live.as_ref().map(|s| s.pid.clone()).unwrap_or_default();
+            g.pids.insert(k.clone(), pid.clone());
             if let Some(m) = g.message(k, reply) {
                 m.steps = Some(vec![]);
                 m.mode = plan.then(|| "plan".into());
@@ -1434,8 +1643,10 @@ impl Hub {
             let c = g.conv(user, &k.1, agent);
             let (session, fork, options) = (c.session_id.clone(), c.fork, c.options.clone());
             self.user_changed(&mut g, user);
-            (a, session, fork, options)
+            (a, session, fork, options, token, pid)
         };
+        let claude = a.kind == "claude";
+        let sink = Arc::new(Live { hub: self, k: k.clone(), reply: Mutex::new(reply.into()), role });
         let r = match self.agent_env(user, &a, &token, project).await {
             Err(e) => RunResult { session_id: session, error: Some(e), ..Default::default() },
             Ok(env) => {
@@ -1448,11 +1659,11 @@ impl Hub {
                     self.user_changed(&mut g, user);
                     preamble(&g, user, &a, role, project)
                 };
-                let claude = a.kind == "claude";
                 let mut prompt = if claude { prompt.to_string() } else { use_skill(prompt) };
                 if plan && a.kind == "freebuff" {
                     prompt = format!("Only make a plan for the following and reply with it. Do not change any file and do not run commands that change anything.\n\n{prompt}");
                 }
+                let auto: Arc<dyn runners::AutoTurn> = Arc::new(Auto { hub: self, k: k.clone(), project: project.clone(), role });
                 let job = runners::Job {
                     kind: a.kind.clone(),
                     model: if claude && !options.model.is_empty() { options.model } else { a.model.clone() },
@@ -1464,32 +1675,55 @@ impl Hub {
                     system,
                     env,
                     cancel,
+                    pid: Some(pid),
+                    // a member's run for another agent is a one-off
+                    slot: (claude && role == Role::Lead).then(|| slot(k)),
+                    auto: (claude && role == Role::Lead).then_some(auto),
                 };
-                let sink = Arc::new(Live { hub: self, k: k.clone(), reply: reply.into(), role });
                 // on its own task, so a bug in a runner ends as an error message instead of a chat stuck on "busy"
-                match tokio::spawn(runners::run(job, sink)).await {
+                match tokio::spawn(runners::run(job, sink.clone())).await {
                     Ok(r) => r,
                     Err(e) => RunResult { session_id: session, error: Some(format!("Internal error: {e}")), ..Default::default() },
                 }
             }
         };
+        let reply = sink.reply();
         {
             let mut g = lock(&self.inner);
-            g.run_tokens.remove(&token);
-            let k = g.place(k, reply);
+            let k = g.place(k, &reply);
             g.controllers.remove(&k);
+            // it never opened (an error first): a forced message goes out with the queue
+            if g.opening.remove(&k) == Some(true) {
+                g.forced.insert(k.clone());
+            }
+            if claude && role == Role::Lead && live_session(&k).is_some() {
+                g.tokens.insert(k.clone(), token);
+            } else {
+                g.run_tokens.remove(&token);
+                g.pids.remove(&k);
+            }
         }
-        let (u, scope, text) = (user.clone(), projects::scope(project), r.text.clone());
+        self.wrap_up(k, &reply, &r, t0, project).await;
+        (r, reply)
+    }
+
+    /// The end of a reply: calls still open end, and the files the turn made are listed on it.
+    async fn wrap_up(&self, k: &Key, reply: &str, r: &RunResult, t0: i64, project: &Project) {
+        let (u, scope, text) = (k.0.clone(), projects::scope(project), r.text.clone());
         let files = tokio::task::spawn_blocking(move || files::generated_files(&u, &scope, t0, &text)).await.unwrap_or_default();
         let mut g = lock(&self.inner);
         let k = &g.place(k, reply);
-        let open: Vec<String> = g.running.remove(k).map(|r| [r.steps, r.tasks].concat()).unwrap_or_default();
-        if let Some(m) = g.message(k, reply) {
-            let now = now_ms();
-            for s in m.steps.iter_mut().flatten().filter(|s| open.contains(&s.id) && s.status == "running") {
+        let open: Vec<String> = g.running.remove(k).map(|r| r.steps).unwrap_or_default();
+        let now = now_ms();
+        let Some(c) = g.chats.get_mut(&k.0).and_then(|c| c.get_mut(&chat_key(&k.1, &k.2))) else { return };
+        // what went to the background goes on (its session reports when it ends)
+        for s in c.messages.iter_mut().flat_map(|m| m.steps.iter_mut().flatten()) {
+            if open.contains(&s.id) && s.status == "running" && !s.background {
                 s.status = if r.ok { "done" } else { "error" }.into();
                 s.ended_at = Some(now);
             }
+        }
+        if let Some(m) = c.messages.iter_mut().rev().find(|m| m.id == reply) {
             m.ended_at = Some(now);
             // keep the files found before a limit or a steered pause, and add the new ones
             let mut all = m.files.take().unwrap_or_default();
@@ -1500,7 +1734,6 @@ impl Hub {
             }
             m.files = Some(all);
         }
-        r
     }
 
     async fn agent_env(&self, user: &str, a: &AgentConfig, token: &str, project: &Project) -> Res<Env> {
@@ -1529,6 +1762,8 @@ impl Hub {
                 ("AGENT_HUB_HOME", cwd.clone()),
                 ("AGENT_HUB_SCRATCHPAD", scratch.clone()),
                 ("AGENT_HUB_SKILLS", s(&cfg().skills)),
+                // where programs may write a log the hub reads for progress (`<pid>.log`)
+                ("AGENT_HUB_PROGRESS", s(&crate::monitor::progress_dir())),
                 ("AGENT_HUB_PROJECT", own(&project.id)),
                 ("AGENT_HUB_PROJECT_DIR", own(&cwd)),
                 ("AGENT_HUB_CWD", cwd),
@@ -1589,7 +1824,7 @@ impl Hub {
     }
 
     async fn relay_turn(&'static self, k: Key, prompt: String, reply: String, project: Project, job: String) {
-        let r = self.execute(&k, &prompt, &reply, Role::Member, &project, false).await;
+        let (r, _) = self.execute(&k, &prompt, &reply, Role::Member, &project, false).await;
         let mut g = lock(&self.inner);
         g.busy.remove(&k);
         let error = r.error.clone().unwrap_or_default();
@@ -1672,76 +1907,155 @@ impl Running {
         self.act.step_started_at = since;
     }
     /// Show the latest step in progress, or "Thinking…".
-    fn refresh(&mut self, steps: &[Step]) {
-        let last = |ids: &[String]| ids.last().and_then(|id| steps.iter().rev().find(|s| s.id == *id)).cloned();
-        match last(&self.steps).or_else(|| last(&self.tasks)) {
+    fn refresh(&mut self, c: &Conversation) {
+        let found = self.steps.last().and_then(|id| step_of(c, id));
+        match found {
             Some(s) => self.set("working", &s.label, Some(s.kind.clone()), s.started_at),
             None => self.set("thinking", "Thinking…", None, now_ms()),
         }
     }
 }
 
+/// A step of the chat, newest first (a background task's step may be on an earlier reply).
+fn step_of<'a>(c: &'a Conversation, id: &str) -> Option<&'a Step> {
+    c.messages.iter().rev().find_map(|m| m.steps.as_ref()?.iter().rev().find(|s| s.id == id))
+}
+/// Where a step is: (message, step).
+fn step_at(c: &Conversation, id: &str) -> Option<(usize, usize)> {
+    c.messages.iter().enumerate().rev().find_map(|(i, m)| Some((i, m.steps.as_ref()?.iter().rposition(|s| s.id == id)?)))
+}
+
+/// The to-do tools of the CLIs: Claude's TodoWrite, OpenCode's todowrite, Freebuff's write_todos.
+fn todos_of(name: &str, input: &Value) -> Option<Vec<Todo>> {
+    if !["todowrite", "write_todos", "todo_write"].contains(&name.to_lowercase().as_str()) {
+        return None;
+    }
+    let items = input["todos"].as_array()?;
+    Some(
+        items
+            .iter()
+            .take(100)
+            .filter_map(|t| {
+                let content = [&t["content"], &t["task"], &t["title"], &t["text"]].into_iter().find_map(|v| v.as_str())?;
+                let status = match t["status"].as_str() {
+                    Some(s) => s.to_string(),
+                    None if truthy(&t["completed"]) => "completed".into(),
+                    None => "pending".into(),
+                };
+                let active_form = t["activeForm"].as_str().unwrap_or("").to_string();
+                Some(Todo { content: head16(content.trim(), 300).into(), status, active_form: head16(&active_form, 300).into() })
+            })
+            .collect(),
+    )
+}
+
 /// Turns a runner's reports into the reply's text and steps.
 struct Live {
     hub: &'static Hub,
     k: Key,
-    reply: String,
+    /// the reply being written: a message the agent reads while it works starts a new one
+    reply: Mutex<String>,
     role: Role,
+}
+impl Live {
+    fn reply(&self) -> String {
+        lock(&self.reply).clone()
+    }
 }
 impl Sink for Live {
     fn text(&self, chunk: &str) {
+        let reply = self.reply();
         let mut g = lock(&self.hub.inner);
-        let k = &g.place(&self.k, &self.reply);
-        let Some(m) = g.message(k, &self.reply) else { return };
+        let k = &g.place(&self.k, &reply);
+        let Some(m) = g.message(k, &reply) else { return };
         m.text.push_str(chunk);
         if let Some(r) = g.running.get_mut(k).filter(|r| r.steps.is_empty() && r.act.phase != "writing") {
             r.set("writing", "Writing the reply…", None, now_ms());
         }
-        self.hub.live(k, json!({ "type": "delta", "agentId": k.2, "messageId": self.reply, "text": chunk }));
+        self.hub.live(k, json!({ "type": "delta", "agentId": k.2, "messageId": reply, "text": chunk }));
     }
 
     fn tool(&self, ev: ToolEv) {
+        let reply = self.reply();
         let mut g = lock(&self.hub.inner);
-        let k = &g.place(&self.k, &self.reply);
-        if let (ToolEv::Start { name, input, .. }, Role::Lead) = (&ev, self.role) {
+        let k = &g.place(&self.k, &reply);
+        if let (ToolEv::Start { name, input, parent, .. }, Role::Lead) = (&ev, self.role) {
             if is_question_tool(name) {
-                self.hub.add_questions(&mut g, k, &self.reply, parse_questions(input));
+                self.hub.add_questions(&mut g, k, &reply, parse_questions(input));
+            }
+            // the agent's own plan (not a sub-agent's) is shown beside the chat
+            if let (None, Some(t)) = (parent, todos_of(name, input)) {
+                if let Some(c) = g.chats.get_mut(&k.0).and_then(|c| c.get_mut(&chat_key(&k.1, &k.2))) {
+                    c.todos = t;
+                    self.hub.user_changed(&mut g, &k.0);
+                }
             }
         }
         let Inner { chats, running, .. } = &mut *g;
-        let Some(m) = find_message(chats, k, &self.reply) else { return };
-        let Some(run) = running.get_mut(k) else { return };
-        let here = len16(&m.text);
-        let asked_any = m.questions.as_ref().is_some_and(|q| !q.is_empty());
-        let steps = m.steps.get_or_insert_default();
-        let add = |steps: &mut Vec<Step>, s: Step| {
+        let Some(c) = chats.get_mut(&k.0).and_then(|c| c.get_mut(&chat_key(&k.1, &k.2))) else { return };
+        let Some(ri) = c.messages.iter().rposition(|m| m.id == reply) else { return };
+        let mut run = running.get_mut(k);
+        let here = len16(&c.messages[ri].text);
+        let asked_any = c.messages[ri].questions.as_ref().is_some_and(|q| !q.is_empty());
+        let add = |c: &mut Conversation, i: usize, s: Step| {
+            let steps = c.messages[i].steps.get_or_insert_default();
             steps.push(s);
             let over = steps.len().saturating_sub(MAX_STEPS);
             steps.drain(..over);
         };
         let mut idle_tools = false;
-        let shown = match ev {
+        // (message, step) shown
+        let shown: (usize, Step) = match ev {
             ToolEv::Thought { id, text, offset } => {
                 let input = Some(clip(&text, 6000, 0));
-                if let Some(s) = steps.iter_mut().find(|s| s.id == id) {
-                    s.input = input;
-                    s.clone()
-                } else {
-                    let now = now_ms();
-                    let s = Step {
-                        id,
-                        label: "Thought".into(),
-                        kind: "thought".into(),
-                        status: "done".into(),
-                        started_at: now,
-                        ended_at: Some(now),
-                        offset: Some(offset.unwrap_or(here)),
-                        input,
-                        ..Default::default()
-                    };
-                    add(steps, s.clone());
-                    s
+                match step_at(c, &id).filter(|(i, _)| *i == ri) {
+                    Some((i, j)) => {
+                        let s = &mut c.messages[i].steps.as_mut().unwrap()[j];
+                        s.input = input;
+                        (i, s.clone())
+                    }
+                    None => {
+                        let now = now_ms();
+                        let s = Step {
+                            id,
+                            label: "Thought".into(),
+                            kind: "thought".into(),
+                            status: "done".into(),
+                            started_at: now,
+                            ended_at: Some(now),
+                            offset: Some(offset.unwrap_or(here)),
+                            input,
+                            ..Default::default()
+                        };
+                        add(c, ri, s.clone());
+                        (ri, s)
+                    }
                 }
+            }
+            ToolEv::Said { id, parent, text } => {
+                // a sub-agent's words, on the reply that holds its call
+                let Some((i, _)) = step_at(c, &parent) else { return };
+                let input = Some(clip(&text, 12_000, 0));
+                match step_at(c, &id) {
+                    Some((i, j)) => {
+                        let s = &mut c.messages[i].steps.as_mut().unwrap()[j];
+                        s.input = input;
+                        (i, s.clone())
+                    }
+                    None => {
+                        let now = now_ms();
+                        let offset = Some(len16(&c.messages[i].text));
+                        let s = Step { id, parent: Some(parent), label: "Said".into(), kind: "said".into(), status: "done".into(), started_at: now, ended_at: Some(now), offset, input, ..Default::default() };
+                        add(c, i, s.clone());
+                        (i, s)
+                    }
+                }
+            }
+            ToolEv::OutputFile { id, path } => {
+                let Some((i, j)) = step_at(c, &id) else { return };
+                let s = &mut c.messages[i].steps.as_mut().unwrap()[j];
+                s.extra.insert("outputFile".into(), json!(path));
+                (i, s.clone())
             }
             ToolEv::Start { id, name, input, at, offset, parent } => {
                 let i = describe_call(&name, &input);
@@ -1757,70 +2071,84 @@ impl Sink for Live {
                     offset: Some(offset.unwrap_or(here)),
                     ..Default::default()
                 };
-                add(steps, s.clone());
-                run.steps.retain(|x| *x != id);
-                run.steps.push(id);
-                run.refresh(steps);
-                s
+                add(c, ri, s.clone());
+                if let Some(run) = run.as_deref_mut() {
+                    run.steps.retain(|x| *x != id);
+                    run.steps.push(id);
+                    run.refresh(c);
+                }
+                (ri, s)
             }
             ToolEv::End { id, error, output } => {
-                let Some(i) = run.steps.iter().position(|x| *x == id) else { return };
-                run.steps.remove(i);
-                idle_tools = run.steps.is_empty();
-                if run.tasks.contains(&id) {
-                    // it only went to the background: it ends with its task
-                    run.refresh(steps);
-                    let Some(s) = steps.iter().rev().find(|s| s.id == id) else { return };
-                    s.clone()
-                } else {
-                    let done = steps.iter_mut().rev().find(|s| s.id == id).map(|s| {
-                        // a question that made it into the chat isn't a failure, even if the CLI's own form can't open
-                        let asked = s.kind == "ask" && asked_any;
-                        s.status = if error && !asked { "error" } else { "done" }.into();
-                        s.ended_at = Some(now_ms());
-                        if asked {
-                            s.input = None;
-                        } else if !output.is_empty() {
-                            // another agent's answer is kept longer than a command's output
-                            let reply = s.kind == "agent" || s.kind == "relay";
-                            s.output = Some(if reply { clip(&output, 12_000, 2_000) } else { clip_output(&output) });
-                        }
-                        s.clone()
-                    });
-                    run.refresh(steps);
-                    let Some(s) = done else { return };
-                    s
+                if let Some(run) = run.as_deref_mut() {
+                    if let Some(i) = run.steps.iter().position(|x| *x == id) {
+                        run.steps.remove(i);
+                        idle_tools = run.steps.is_empty();
+                    }
                 }
+                let Some((i, j)) = step_at(c, &id) else { return };
+                let s = &mut c.messages[i].steps.as_mut().unwrap()[j];
+                // a call that only went to the background ends with its task
+                if !s.background {
+                    // a question that made it into the chat isn't a failure, even if the CLI's own form can't open
+                    let asked = s.kind == "ask" && asked_any;
+                    s.status = if error && !asked { "error" } else { "done" }.into();
+                    s.ended_at = Some(now_ms());
+                    if asked {
+                        s.input = None;
+                    } else if !output.is_empty() {
+                        // another agent's answer is kept longer than a command's output
+                        let reply = s.kind == "agent" || s.kind == "relay";
+                        s.output = Some(if reply { clip(&output, 12_000, 2_000) } else { clip_output(&output) });
+                    }
+                }
+                let s = s.clone();
+                if let Some(run) = run.as_deref_mut() {
+                    run.refresh(c);
+                }
+                (i, s)
             }
             ToolEv::Task { id, status: None, .. } => {
-                let Some(s) = steps.iter_mut().rev().find(|s| s.id == id) else { return };
+                let Some((i, j)) = step_at(c, &id) else { return };
+                let s = &mut c.messages[i].steps.as_mut().unwrap()[j];
                 s.background = true;
-                if !run.tasks.contains(&id) {
-                    run.tasks.push(id);
-                }
-                s.clone()
+                s.status = "running".into();
+                s.ended_at = None;
+                (i, s.clone())
             }
             ToolEv::Task { id, status: Some(status), output } => {
-                // tasks that didn't go to the background ended with their call
-                let Some(i) = run.tasks.iter().position(|x| *x == id) else { return };
-                run.tasks.remove(i);
-                let Some(s) = steps.iter_mut().rev().find(|s| s.id == id) else { return };
+                let Some((i, j)) = step_at(c, &id) else { return };
+                let s = &mut c.messages[i].steps.as_mut().unwrap()[j];
+                // calls that never went to the background ended with their call
+                if !s.background {
+                    return;
+                }
                 s.status = if status == "completed" { "done" } else { "error" }.into();
                 s.ended_at = Some(now_ms());
+                s.extra.remove("progress");
                 let output = if output.trim().is_empty() && status != "completed" { format!("The task {status}.") } else { output };
                 if !output.is_empty() {
                     let reply = s.kind == "agent" || s.kind == "relay";
                     s.output = Some(if reply { clip(&output, 12_000, 2_000) } else { clip_output(&output) });
                 }
                 let s = s.clone();
-                run.refresh(steps);
-                s
+                if let Some(run) = run.as_deref_mut() {
+                    run.refresh(c);
+                }
+                (i, s)
             }
         };
-        let ev = json!({ "type": "step", "agentId": k.2, "messageId": self.reply, "step": shown, "activity": run.act });
+        let (i, s) = shown;
+        let act = run.as_ref().map(|r| json!(r.act)).unwrap_or(Value::Null);
+        let ev = json!({ "type": "step", "agentId": k.2, "messageId": c.messages[i].id, "step": s, "activity": act });
+        // without a run going on, steps of background work change the state (no live event updates it otherwise)
+        let quiet = run.is_none();
         self.hub.live(k, ev);
-        if idle_tools && !asked_any {
-            // Claude Code passes queued messages in as soon as the running tool calls finish
+        if quiet {
+            self.hub.user_changed(&mut g, &k.0);
+        }
+        if idle_tools && !asked_any && live_session(k).is_none() {
+            // other CLIs take a waiting message only between runs: end this one once the running calls finished
             let ck = chat_key(&k.1, &k.2);
             let waiting = g.chats.get(&k.0).and_then(|c| c.get(&ck)).is_some_and(|c| !c.queue.is_empty() && c.resume.is_none());
             if waiting && g.forced.insert(k.clone()) {
@@ -1830,6 +2158,181 @@ impl Sink for Live {
                 }
             }
         }
+    }
+
+    fn taken(&self, uuid: &str) {
+        let reply = self.reply();
+        let mut g = lock(&self.hub.inner);
+        if g.notes.remove(uuid) {
+            return;
+        }
+        let k = g.place(&self.k, &reply);
+        let Some(c) = g.chats.get_mut(&k.0).and_then(|c| c.get_mut(&chat_key(&k.1, &k.2))) else { return };
+        let Some(qi) = c.queue.iter().position(|q| q.id == uuid) else { return };
+        let q = c.queue.remove(qi);
+        let now = now_ms();
+        let said = ChatMessage {
+            id: Uuid::new_v4().to_string(),
+            role: "user".into(),
+            text: q.text,
+            at: now,
+            pending: Some(false),
+            files: (!q.files.is_empty()).then_some(q.files),
+            ..Default::default()
+        };
+        let ri = c.messages.iter().rposition(|m| m.id == reply && m.pending == Some(true));
+        let fresh = ri.is_some_and(|i| c.messages[i].text.trim().is_empty() && c.messages[i].steps.as_ref().is_none_or(|s| s.is_empty()));
+        let mut next = None;
+        match ri {
+            // nothing written yet: the message goes before the reply, which answers it
+            Some(i) if fresh => c.messages.insert(i, said),
+            // the reply so far ends where the agent read the message; what follows answers it
+            Some(i) => {
+                let mode = c.messages[i].mode.clone();
+                c.messages[i].pending = Some(false);
+                c.messages[i].ended_at = Some(now);
+                c.messages.push(said);
+                let id = Uuid::new_v4().to_string();
+                c.messages.push(ChatMessage { id: id.clone(), role: "assistant".into(), at: now, pending: Some(true), steps: Some(vec![]), mode, ..Default::default() });
+                next = Some(id);
+            }
+            // between turns: the session answers it in a turn of its own
+            None => c.messages.push(said),
+        }
+        if let Some(id) = next {
+            *lock(&self.reply) = id.clone();
+            if let Some(r) = g.running.get_mut(&k) {
+                r.act.message_id = id.clone();
+            }
+            // questions the agent asks go to the reply it is writing
+            for ctx in g.run_tokens.values_mut().filter(|x| x.reply == reply) {
+                ctx.reply = id.clone();
+            }
+        }
+        self.hub.user_changed(&mut g, &k.0);
+    }
+
+    fn open(&self) {
+        let mut g = lock(&self.hub.inner);
+        let k = g.place(&self.k, &self.reply());
+        let now = g.opening.remove(&k).unwrap_or(false);
+        // stopped while it started: what waits keeps waiting for the user
+        if g.controllers.get(&k).is_none_or(|c| c.is_cancelled()) {
+            return;
+        }
+        let Some(s) = live_session(&k) else { return };
+        let Some(c) = g.chats.get_mut(&k.0).and_then(|c| c.get_mut(&chat_key(&k.1, &k.2))) else { return };
+        // written while the session was starting; "Send now" on the last of them
+        let n = c.queue.iter().filter(|q| !q.sent).count();
+        for (i, q) in c.queue.iter_mut().filter(|q| !q.sent).enumerate() {
+            q.sent = s.say(&q.id, &prompt_of(&k.0, &q.text, &q.files), now && i + 1 == n);
+        }
+        self.hub.user_changed(&mut g, &k.0);
+    }
+
+    fn ended(&self) {
+        let reply = self.reply();
+        let mut g = lock(&self.hub.inner);
+        let k = g.place(&self.k, &reply);
+        if !g.busy.contains(&k) {
+            g.pids.remove(&k);
+        }
+        if let Some(t) = g.tokens.remove(&k) {
+            if !g.busy.contains(&k) {
+                g.run_tokens.remove(&t);
+            }
+        }
+        let Some(c) = g.chats.get_mut(&k.0).and_then(|c| c.get_mut(&chat_key(&k.1, &k.2))) else { return };
+        // nothing goes on in the background now
+        let now = now_ms();
+        for s in c.messages.iter_mut().flat_map(|m| m.steps.iter_mut().flatten()) {
+            if s.background && s.status == "running" {
+                s.status = "error".into();
+                s.ended_at = Some(now);
+                s.extra.remove("progress");
+                s.output.get_or_insert_with(|| "Stopped: its session ended.".into());
+            }
+        }
+        // messages it had not read yet wait again
+        let resend = c.queue.iter().any(|q| q.sent);
+        c.queue.iter_mut().for_each(|q| q.sent = false);
+        if resend && !g.busy.contains(&k) {
+            if let Ok(p) = projects::get(&k.0, &k.1) {
+                g.forced.insert(k.clone());
+                self.hub.advance(&mut g, &k, &p, true);
+            }
+        }
+        self.hub.user_changed(&mut g, &k.0);
+    }
+}
+
+/// A turn that a Claude session starts by itself, mostly when something it ran in the background ended: it gets
+/// a reply of its own in the chat.
+struct Auto {
+    hub: &'static Hub,
+    k: Key,
+    project: Project,
+    role: Role,
+}
+impl runners::AutoTurn for Auto {
+    fn start(&self) -> Option<(Arc<dyn Sink>, tokio::sync::oneshot::Sender<RunResult>)> {
+        let hub = self.hub;
+        let k = self.k.clone();
+        let t0 = now_ms();
+        let cancel = CancellationToken::new();
+        let reply = {
+            let mut g = lock(&hub.inner);
+            if g.busy.contains(&k) || !g.chats.contains_key(&k.0) {
+                return None;
+            }
+            g.busy.insert(k.clone());
+            let m = g.push(&k, "assistant", "", true);
+            m.steps = Some(vec![]);
+            let reply = m.id.clone();
+            let act = Activity { message_id: reply.clone(), started_at: t0, phase: "thinking", label: "Thinking…".into(), kind: None, step_started_at: t0 };
+            g.running.insert(k.clone(), Running { act, steps: vec![] });
+            g.controllers.insert(k.clone(), cancel.clone());
+            if let Some(t) = g.tokens.get(&k).cloned() {
+                if let Some(ctx) = g.run_tokens.get_mut(&t) {
+                    ctx.reply = reply.clone();
+                }
+            }
+            hub.user_changed(&mut g, &k.0);
+            reply
+        };
+        let live = Arc::new(Live { hub, k: k.clone(), reply: Mutex::new(reply), role: self.role });
+        let (tx, mut rx) = tokio::sync::oneshot::channel::<RunResult>();
+        let project = self.project.clone();
+        let sink = live.clone();
+        tokio::spawn(async move {
+            let lost = || RunResult { error: Some("Claude Code ended.".into()), ..Default::default() };
+            let r = tokio::select! {
+                r = &mut rx => r.unwrap_or_else(|_| lost()),
+                _ = cancel.cancelled() => {
+                    if let Some(s) = live_session(&k) {
+                        s.interrupt();
+                    }
+                    let mut r = rx.await.unwrap_or_else(|_| lost());
+                    r.ok = false;
+                    r.killed = Some(crate::proc::Killed::Stopped);
+                    r.error = Some("Stopped by you.".into());
+                    r
+                }
+            };
+            let reply = live.reply();
+            hub.wrap_up(&k, &reply, &r, t0, &project).await;
+            let mut g = lock(&hub.inner);
+            g.busy.remove(&k);
+            g.controllers.remove(&k);
+            g.finish(&k, &reply, &r);
+            if !r.ok && r.limited && r.killed.is_none() {
+                g.park(&k.2, &r);
+                hub.changed_in(&mut g);
+            }
+            hub.advance(&mut g, &k, &project, r.ok);
+            hub.user_changed(&mut g, &k.0);
+        });
+        Some((sink, tx))
     }
 }
 

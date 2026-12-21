@@ -1,10 +1,10 @@
 //! Running Blender headless, confined to the folders an agent may use.
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -136,18 +136,24 @@ impl Blender {
             Err(e) => return Output { code: -1, stdout: String::new(), stderr: format!("{}: {e}", self.bin.display()), timed_out: false },
         };
         let pid = child.id() as i32;
-        fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+        // the hub reads how far a render got from here while it runs ("Fra:", "Sample a/b")
+        let log_path = std::env::var_os("AGENT_HUB_PROGRESS").filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join(format!("{pid}.log")));
+        let log = log_path.as_ref().and_then(|p| std::fs::File::create(p).ok()).map(|f| Arc::new(Mutex::new(f)));
+        fn drain(mut r: impl Read + Send + 'static, log: Option<Arc<Mutex<std::fs::File>>>) -> std::thread::JoinHandle<String> {
             std::thread::spawn(move || {
                 let mut kept = vec![];
                 let mut buf = [0u8; 16384];
                 while let Ok(n @ 1..) = r.read(&mut buf) {
                     // keep reading past the limit so Blender never blocks on a full pipe
                     kept.extend_from_slice(&buf[..n.min(MAX - kept.len())]);
+                    if let Some(f) = &log {
+                        let _ = f.lock().map(|mut f| f.write_all(&buf[..n]));
+                    }
                 }
                 String::from_utf8_lossy(&kept).into_owned()
             })
         }
-        let (out, err) = (drain(child.stdout.take().unwrap()), drain(child.stderr.take().unwrap()));
+        let (out, err) = (drain(child.stdout.take().unwrap(), log.clone()), drain(child.stderr.take().unwrap(), log));
         let (done, waiting) = mpsc::channel::<()>();
         let killer = std::thread::spawn(move || {
             let expired = waiting.recv_timeout(timeout) == Err(mpsc::RecvTimeoutError::Timeout);
@@ -164,6 +170,9 @@ impl Blender {
         let _ = done.send(());
         let timed_out = killer.join().unwrap_or(false);
         let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        if let Some(p) = log_path {
+            let _ = std::fs::remove_file(p);
+        }
         Output { code, stdout, stderr, timed_out }
     }
 

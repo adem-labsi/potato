@@ -1,5 +1,6 @@
 //! hubd: the Agent Hub server.
 mod artcraft;
+mod claude;
 mod auth;
 mod config;
 mod connectors;
@@ -9,6 +10,7 @@ mod http;
 mod hub;
 mod js;
 mod login;
+mod monitor;
 mod proc;
 mod projects;
 mod runners;

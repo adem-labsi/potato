@@ -153,6 +153,7 @@ pub fn mcp_config_for(key: &str, kind: &str, ids: &[String], cwd: &Path, remote:
             "BLENDER_MCP_ROOTS": dir_s,
             "AGENT_HUB_CWD": dir_s,
             "BLENDER_LEARNING_HOME": path(&cfg().skills.join("blender-learning")),
+            "AGENT_HUB_PROGRESS": path(&crate::monitor::progress_dir()),
         });
         (path(b), env)
     });

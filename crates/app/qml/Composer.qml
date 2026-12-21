@@ -598,7 +598,7 @@ Rectangle {
                         iconName: "background"
                         iconOnly: card.width < 760
                         text: "Background"
-                        tip: root.filled ? "Run this as a background task (Ctrl+B)" : "Move the running task to the background (Ctrl+B)"
+                        tip: root.filled ? "Run this as a background task (Ctrl+B)" : "Let what it waits on run in the background; it carries on here and hears back when that ends (Ctrl+B)"
                         enabled: !root.sending && !root.uploading && root.ready
                         onClicked: root.toBackground()
                     }

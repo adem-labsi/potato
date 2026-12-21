@@ -274,4 +274,11 @@ RowLayout {
             onPastChats: past.show(Hub.current)
         }
     }
+
+    ActivityPanel {
+        visible: Hub.activity && Hub.current !== "" && root.width >= 900
+        Layout.fillHeight: true
+        Layout.preferredWidth: root.width < 1200 ? 280 : 330
+        agentId: Hub.current
+    }
 }

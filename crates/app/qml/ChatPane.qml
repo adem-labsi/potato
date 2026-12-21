@@ -58,7 +58,7 @@ Rectangle {
                     iconName: "background"
                     iconOnly: root.width < 560
                     text: "To background"
-                    tip: "Let this run on its own and keep chatting here"
+                    tip: "Let what it waits on (a command, a sub-agent) run in the background; it carries on here and hears back when that ends (Ctrl+B)"
                     onClicked: Hub.toBackground(root.agentId)
                 }
                 Btn {
@@ -108,6 +108,31 @@ Rectangle {
                     enabled: !root.a.busy
                     onClicked: Hub.act({ action: "reset", id: root.agentId })
                 }
+                Btn {
+                    readonly property int n: (root.a.work || []).filter(w => w.status === "running").length + (root.a.procs || []).length
+                    visible: !Hub.activity && root.agentId === Hub.current
+                    small: true
+                    ghost: true
+                    iconName: "clock"
+                    iconOnly: root.width < 560
+                    text: n ? "Activity · " + n : "Activity"
+                    tip: "Show the to-do list, sub-agents, background commands and renders"
+                    onClicked: Hub.activity = true
+                }
+            }
+        }
+        Connections {
+            target: Hub
+            function onRevealAsked(agent, messageId) {
+                if (agent !== root.agentId)
+                    return
+                const c = Hub.chatOf(root.agentId)
+                for (let i = c.count - 1; i >= 0; i--)
+                    if (c.get(i).mid === messageId) {
+                        list.stick = false
+                        list.positionViewAtIndex(i, ListView.Beginning)
+                        return
+                    }
             }
         }
         ActivityBar {

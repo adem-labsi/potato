@@ -27,6 +27,9 @@ QtObject {
     readonly property string current: tabs.includes(tab) ? tab : activeId || tiles[0] || ""
     /// all chats next to each other instead of one over the whole width
     property bool split: false
+    /// the panel beside the chat: to-do list, sub-agents, background commands, renders
+    property bool activity: true
+    signal revealAsked(string agent, string messageId)
     /// slash commands by "project/agent", and Claude's models
     property var commands: ({})
     property var models: []
@@ -100,10 +103,15 @@ QtObject {
     function prompt(title, value, then) { promptAsked(title, value, then) }
 
     function show(id) { tab = id === activeId ? "" : id }
+    /// scrolls a chat to one of its messages
+    function reveal(id, messageId) {
+        show(id)
+        revealAsked(id, messageId)
+    }
     function toBackground(id) {
         act({ action: "background", id: id }, r => {
             if (r.ok)
-                saved("Moved to the background. You can keep chatting here.")
+                saved(r.agentId === id ? "It goes on in the background; the agent carries on here." : "Moved to the background. You can keep chatting here.")
         })
     }
     function loadCommands() {
