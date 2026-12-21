@@ -32,6 +32,12 @@ pub struct Step {
     pub input: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// the sub-agent's step this one was taken by
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// kept working in the background after the call returned
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -113,9 +119,26 @@ pub struct Conversation {
     /// messages waiting for the agent to finish
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue: Vec<Queued>,
+    /// a run stopped by a rate limit, kept to continue when the limit resets
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<PendingRun>,
     /// of a background task or an earlier chat
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+}
+
+/// Work that waits for an agent's limit to reset.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRun {
+    /// the reply message that will receive the answer
+    pub reply: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub files: Vec<FileRef>,
+    #[serde(default)]
+    pub plan: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

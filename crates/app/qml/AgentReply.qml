@@ -11,9 +11,10 @@ Rectangle {
     readonly property bool mate: b.kind === "relay"
     readonly property color tone: failed ? Theme.danger : mate ? Theme.relay : Theme.agentTone
     readonly property var blocks: b.blocks || []
+    readonly property var steps: b.steps || []
     property bool open: !!Hub.openSteps["agent:" + b.id]
     readonly property bool long: body.implicitHeight > 150
-    implicitHeight: head.height + (blocks.length ? clip.height + 14 : 6) + (more.visible ? more.height : 0)
+    implicitHeight: head.height + (steps.length ? work.height + 8 : 0) + (blocks.length ? clip.height + 14 : 6) + (more.visible ? more.height : 0)
     radius: 6
     color: Theme.mix(tone, Theme.bg, 0.08)
     border.color: Theme.fade(tone, 0.35)
@@ -53,10 +54,20 @@ Rectangle {
             color: Theme.fgMuted
         }
     }
+    // what the sub-agent is doing (or did): open while it works
+    Steps {
+        id: work
+        visible: root.steps.length > 0
+        x: 12
+        y: head.height
+        width: parent.width - 24
+        height: visible ? implicitHeight : 0
+        b: ({ steps: root.steps, live: root.running })
+    }
     Item {
         id: clip
         x: 12
-        y: head.height
+        y: head.height + (root.steps.length ? work.height + 8 : 0)
         width: parent.width - 24
         height: root.long && !root.open ? 140 : body.implicitHeight
         clip: true

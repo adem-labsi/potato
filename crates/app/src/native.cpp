@@ -7,9 +7,13 @@
 #include <QIcon>
 #include <QImage>
 #include <QMimeData>
+#include <QAction>
+#include <QMenu>
+#include <QMetaObject>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSystemTrayIcon>
 #include <QUrl>
 #include <dlfcn.h>
 
@@ -35,12 +39,44 @@ extern "C" int hub_run_gui(int argc, char **argv, const char *iconPath, const uc
     QApplication::setApplicationDisplayName(QStringLiteral("Agent Hub"));
     QApplication::setDesktopFileName(QStringLiteral("agent-hub"));
     QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("agent-hub"), QIcon(QString::fromUtf8(iconPath))));
+    // closing the window hides it; the tray menu or the app launcher opens it again
+    QApplication::setQuitOnLastWindowClosed(false);
     QFontDatabase::addApplicationFontFromData(QByteArray(reinterpret_cast<const char *>(font), fontLen));
     QQmlApplicationEngine engine;
     engine.addImportPath(QStringLiteral("qrc:/qt/qml"));
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/AgentHub/qml/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 2;
+    QObject *root = engine.rootObjects().constFirst();
+    QSystemTrayIcon tray;
+    QMenu trayMenu;
+    QAction *openAction = trayMenu.addAction(QStringLiteral("Open Agent Hub"));
+    QAction *quitAction = trayMenu.addAction(QStringLiteral("Quit Agent Hub"));
+    auto showWindow = [root]() {
+        auto *w = qobject_cast<QQuickWindow *>(root);
+        if (!w)
+            return;
+        if (!w->isVisible())
+            w->show();
+        if (w->windowState() & Qt::WindowMinimized)
+            w->showNormal();
+        w->raise();
+        w->requestActivate();
+    };
+    QObject::connect(&trayMenu, &QMenu::triggered, [&](QAction *a) {
+        if (a == openAction)
+            showWindow();
+        else if (a == quitAction && !QMetaObject::invokeMethod(root, "requestQuit", Qt::QueuedConnection))
+            QApplication::quit();
+    });
+    QObject::connect(&tray, &QSystemTrayIcon::activated, [&](QSystemTrayIcon::ActivationReason r) {
+        if (r == QSystemTrayIcon::Trigger || r == QSystemTrayIcon::DoubleClick || r == QSystemTrayIcon::MiddleClick)
+            showWindow();
+    });
+    tray.setIcon(QApplication::windowIcon());
+    tray.setToolTip(QStringLiteral("Agent Hub"));
+    tray.setContextMenu(&trayMenu);
+    tray.show();
     return QApplication::exec();
 }
 

@@ -148,7 +148,12 @@ QtObject {
 
     function selectProject(id, then) {
         act({ action: "projectSetActive", id: id }, r => {
-            if (!r.error && then)
+            if (r.error)
+                return
+            // use the state that comes with the reply, so the chat does not load the old project first
+            if (r.state)
+                setView(r.state)
+            if (then)
                 then()
         })
     }

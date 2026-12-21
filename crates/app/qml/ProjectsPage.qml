@@ -21,9 +21,11 @@ Flickable {
         error = ""
         Hub.act({ action: "projectCreate", name: name.text, description: description.text, repoUrl: repo.text, branch: branch.text }, r => {
             creating = false
-            if (r.project)
+            if (r.project) {
+                if (r.state)
+                    Hub.setView(r.state)
                 Hub.go("chat")
-            else
+            } else
                 error = r.error || "Could not create the project."
         })
     }

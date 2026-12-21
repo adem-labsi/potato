@@ -41,6 +41,38 @@ fails*)
   echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":4102444800}}'
   echo '{"type":"result","is_error":true,"result":"Something broke"}'; exit 1;;
 limit*) echo '{"type":"result","is_error":true,"result":"Claude AI usage limit reached|4102444800"}'; exit 1;;
+auto*)
+  if [ ! -e "$AGENT_HUB_SCRATCHPAD/autoed" ]; then
+    touch "$AGENT_HUB_SCRATCHPAD/autoed"
+    echo partial > partial.txt
+    t=$(($(date +%s) + 2))
+    echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"Claude AI usage limit reached|$t\"}"
+    exit 1
+  fi
+  echo second >> partial.txt
+  say "Resumed answer"
+  echo '{"type":"result","result":"Resumed answer"}';;
+bgwork*)
+  t() { echo "{\"type\":\"assistant\",\"parent_tool_use_id\":$1,\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"$2\",\"name\":\"$3\",\"input\":$4}]}}"; }
+  r() { echo "{\"type\":\"user\",\"parent_tool_use_id\":$1,\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"$2\",\"content\":\"$3\"}]}}"; }
+  task() { echo "{\"type\":\"system\",\"subtype\":\"$1\",\"tool_use_id\":\"$2\",\"is_backgrounded\":true,\"status\":\"completed\",\"output_file\":\"$3\",\"summary\":\"short\"}"; }
+  t null b1 Bash '{"command":"sleep 9","run_in_background":true}'; task task_started b1; r null b1 "Command running in background with ID: x"
+  t null a1 Agent '{"description":"Look around"}'; task task_started a1; r null a1 "Async agent launched successfully."
+  t '"a1"' s1 Bash '{"command":"ls"}'; r '"a1"' s1 "a.txt"
+  echo '{"type":"assistant","parent_tool_use_id":"a1","message":{"content":[{"type":"text","text":"sub answer"}]}}'
+  say "launched"
+  task task_notification a1
+  printf 'line 1\nbg done\n' > "$AGENT_HUB_SCRATCHPAD/bg.out"; task task_notification b1 "$AGENT_HUB_SCRATCHPAD/bg.out"
+  echo '{"type":"result","result":"launched"}';;
+toolsteer*)
+  say "starting"
+  echo '{"type":"assistant","session_id":"s1","message":{"content":[{"type":"tool_use","id":"ts1","name":"Bash","input":{"command":"work"}}]}}'
+  echo x > "$AGENT_HUB_SCRATCHPAD/tool_started"
+  while [ ! -e "$AGENT_HUB_SCRATCHPAD/tool_done" ]; do sleep 0.1; done
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"ts1","content":"ok"}]}}'
+  sleep 20
+  say "slow final"
+  echo '{"type":"result","result":"slow final"}';;
 *)
   echo made > out.txt
   echo '{"type":"assistant","session_id":"s1","message":{"content":[{"type":"thinking","thinking":"hmm"}]}}'
@@ -418,6 +450,72 @@ async fn the_whole_server() {
     admin.act(json!({"action":"queueSend","id":"claude","item":q[0]["id"]})).await;
     quiet().await;
     assert!(said(&state("claude").await).ends_with(&["hold 3".into(), "after stop\n\nand this".into()]));
+
+    // ---- Send now with waiting messages and a draft sends both together, even when no turn is running
+    fs::remove_file(scratch.join("release")).ok();
+    admin.act(json!({"action":"send","text":"hold draft"})).await;
+    admin.act(json!({"action":"send","text":"waiting one","queue":true})).await;
+    admin.act(json!({"action":"stop","id":"claude"})).await;
+    quiet().await;
+    assert_eq!(state("claude").await["queue"].as_array().unwrap().len(), 1);
+    admin.act(json!({"action":"send","text":"draft now","force":true})).await;
+    quiet().await;
+    assert!(said(&state("claude").await).ends_with(&["hold draft".into(), "waiting one\n\ndraft now".into()]));
+    assert_eq!(state("claude").await["queue"], json!([]));
+
+    // ---- queue while a tool runs: it goes in as soon as the tool ends, not after the whole turn
+    admin.act(json!({"action":"send","text":"toolsteer start"})).await;
+    wait_file(&scratch.join("tool_started")).await;
+    admin.act(json!({"action":"send","text":"steer now","queue":true})).await;
+    let steer_at = Instant::now();
+    fs::write(scratch.join("tool_done"), "").unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let c = state("claude").await;
+        if c["busy"] == false && said(&c).last().map(String::as_str) == Some("steer now") {
+            break;
+        }
+        assert!(Instant::now() < until, "the queued message waited for the whole turn: {c}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(steer_at.elapsed() < Duration::from_secs(8), "queued message took too long");
+    let args = fs::read_to_string(scratch.join("args")).unwrap();
+    assert!(args.ends_with("--\nsteer now\n"), "{args}");
+
+    // ---- background commands and sub-agents stay running until their task ends; a sub-agent's steps are its own
+    admin.act(json!({"action":"send","text":"bgwork go"})).await;
+    let m = admin.answer("claude").await;
+    let s = m["steps"].as_array().unwrap();
+    let step = |id: &str| s.iter().find(|x| x["id"] == id).unwrap_or_else(|| panic!("no step {id}: {s:?}")).clone();
+    let (b, a, sub) = (step("b1"), step("a1"), step("s1"));
+    assert_eq!((b["status"].as_str(), b["background"].as_bool(), b["output"].as_str()), (Some("done"), Some(true), Some("line 1\nbg done")), "{b}");
+    assert_eq!((a["status"].as_str(), a["output"].as_str()), (Some("done"), Some("sub answer")), "{a}");
+    assert_eq!((sub["parent"].as_str(), sub["output"].as_str()), (Some("a1"), Some("a.txt")), "{sub}");
+
+    // ---- a limit with no other free agent resumes on its own after the reset, keeping files and the same message
+    for id in ["deepseek", "freebuff"] {
+        admin.act(json!({"action":"enable","id":id,"enabled":false})).await;
+    }
+    admin.act(json!({"action":"send","text":"auto resume"})).await;
+    let until = Instant::now() + Duration::from_secs(25);
+    let resumed = loop {
+        let msgs = admin.messages("claude").await;
+        if let Some(m) = msgs.iter().rev().find(|m| m["role"] != "user" && m["text"] == "Resumed answer") {
+            break m.clone();
+        }
+        assert!(Instant::now() < until, "the limited turn did not resume: {msgs:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let msgs = admin.messages("claude").await;
+    assert_eq!(msgs.iter().filter(|m| m["role"] == "user" && m["text"] == "auto resume").count(), 1, "the same user message is reused");
+    assert!(resumed["files"].as_array().unwrap().iter().any(|f| f["path"].as_str().unwrap().ends_with("partial.txt")), "{resumed}");
+    let partial = fs::read_to_string(home.join("partial.txt")).unwrap();
+    assert!(partial.contains("partial") && partial.contains("second"), "{partial}");
+    let args = fs::read_to_string(scratch.join("args")).unwrap();
+    assert!(args.contains("--resume\ns1\n") && args.ends_with("--\nauto resume\n"), "{args}");
+    for id in ["deepseek", "freebuff"] {
+        admin.act(json!({"action":"enable","id":id,"enabled":true})).await;
+    }
 
     // ---- background: a new task, and a running turn moved out of the chat
     let t = admin.act(json!({"action":"send","text":"hold in the back","background":true})).await["agentId"].as_str().unwrap().to_string();

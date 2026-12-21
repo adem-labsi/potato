@@ -70,8 +70,14 @@ Rectangle {
     /// how: "" (waits its turn when the agent is busy), "force" (interrupts it) or "background"
     function send(how) {
         const text = box.text.trim()
-        if (!filled || sending || uploading)
+        if (sending || uploading)
             return
+        if (!filled) {
+            // Send now with an empty box still sends what is waiting
+            if (how === "force" && queue.length)
+                Hub.act({ action: "queueSend", id: Hub.current, item: queue[0].id })
+            return
+        }
         const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text)
         const own = m && commands.find(c => c.name === m[1] || (c.also || []).includes(m[1]))
         if (own) {
@@ -269,6 +275,7 @@ Rectangle {
         onPicked: files => root.addRefs(files)
     }
     Shortcut { sequence: "Ctrl+B"; onActivated: root.toBackground() }
+    Shortcut { sequence: "Ctrl+X, Ctrl+S"; enabled: root.ready && (root.filled || root.queue.length > 0); onActivated: root.send("force") }
     Shortcut { sequence: "Esc"; enabled: root.busy && !menu.visible; onActivated: root.stop() }
 
     DropArea {
@@ -318,9 +325,9 @@ Rectangle {
                         ghost: true
                         iconName: "send"
                         text: root.queue.length > 1 ? "Send all now" : "Send now"
-                        tip: (root.busy ? "Interrupt the current run and send " : "Send ") + (root.queue.length > 1 ? "all " + root.queue.length + " waiting messages together" : "this message")
+                        tip: (root.busy ? "Interrupt the current run and send " : "Send ") + (root.queue.length > 1 ? "all " + root.queue.length + " waiting messages together" : "this message") + (root.filled ? " (and your draft)" : "")
                         enabled: root.ready
-                        onClicked: Hub.act({ action: "queueSend", id: Hub.current, item: waiting.modelData.id })
+                        onClicked: root.send("force")
                     }
                     Btn { small: true; ghost: true; text: "Edit"; enabled: !root.filled; tip: "Take it back into the message box"; onClicked: root.editWaiting(waiting.modelData) }
                     Btn { small: true; ghost: true; iconOnly: true; iconName: "x"; iconSize: 12; text: "Remove from the queue"; onClicked: Hub.act({ action: "queueRemove", id: Hub.current, item: waiting.modelData.id }) }

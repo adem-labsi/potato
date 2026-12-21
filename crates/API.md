@@ -36,8 +36,10 @@ Replies may have `mode: "plan"` and `run {model,context,window,output}` (tokens)
 
 | action | |
 |---|---|
-| `send {text,files,projectId,agentId?}` | to the active agent, or to `agentId`. Busy: refused (409), or with `queue:true` it waits, with `force:true` it interrupts. `background:true` starts a task with a copy of the session. Reply `{agentId,queued}` |
-| `queueSend` / `queueRemove {id,item}` | send the waiting messages now (interrupts) / take one back: `{text,files}`. Waiting messages always go out together, as one message in the order written. After Stop or an error they stay until sent |
+| `send {text,files,projectId,agentId?}` | to the active agent, or to `agentId`. Busy: refused (409), or with `queue:true` it waits, with `force:true` it interrupts and sends the waiting messages with this draft. `background:true` starts a task with a copy of the session. Reply `{agentId,queued}` |
+| `queueSend` / `queueRemove {id,item}` | send the waiting messages now (interrupts) / take one back: `{text,files}`. Waiting messages always go out together, as one message in the order written. A message queued while tools run goes in as soon as those tool calls finish. After Stop or an error they stay until sent |
+
+A run that hits a rate limit is handed to the next free agent. When no other agent is free, the run stays on its agent and resumes by itself when the limit resets (also after a restart). The same user message, session and files are kept.
 | `background {id}` | move the running turn out of the chat into a task: `{agentId}`. Not for Freebuff |
 | `taskClose` / `taskOpen {id}` | finished task → past chats / → the agent's current chat |
 | `chatOptions {id,model?,effort?,mode?}` | for this chat only; model and effort are for Claude, `mode` is `"plan"` or `""` |

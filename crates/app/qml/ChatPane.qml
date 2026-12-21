@@ -21,7 +21,7 @@ Rectangle {
     border.width: framed ? 1 : 0
     border.color: agentId === Hub.current ? Theme.select : Theme.line
     clip: true
-    TapHandler { onTapped: Hub.show(root.agentId) }
+    TapHandler { enabled: root.framed; onTapped: Hub.show(root.agentId) }
 
     ColumnLayout {
         anchors.fill: parent

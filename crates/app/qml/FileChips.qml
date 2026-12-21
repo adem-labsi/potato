@@ -18,7 +18,8 @@ Column {
             required property int index
             readonly property string kind: Hub.kindOf(modelData.name)
             readonly property var app: Hub.openers(modelData.name)[0] || null
-            function view() { Hub.viewerAsked(root.images, root.images.indexOf(modelData)) }
+            // the row's modelData is a copy, so the picture is found by its path
+            function view() { Hub.viewerAsked(root.images, root.images.findIndex(f => f.root === modelData.root && f.path === modelData.path)) }
             width: root.width
             height: root.compact ? 34 : 46
             radius: 5

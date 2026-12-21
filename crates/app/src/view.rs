@@ -44,13 +44,25 @@ fn rows(m: &Value, me: &str) -> Vec<String> {
         }
     };
     let mut worked = false;
-    for s in m["steps"].as_array().into_iter().flatten() {
+    let all = m["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    // a sub-agent's own steps are shown in its card, not among the agent's
+    let agents: Vec<&Value> = all.iter().filter(|s| s["kind"] == "agent").map(|s| &s["id"]).collect();
+    let inside = |s: &Value| s["parent"].is_string() && agents.contains(&&s["parent"]);
+    for s in all {
+        if inside(s) {
+            worked = true;
+            continue;
+        }
         let at = byte_at_utf16(text, s["offset"].as_u64().unwrap_or(0) as usize);
         if at > pos {
             say(&mut out, &mut pos, at);
         }
         worked |= s["kind"] != "thought";
-        if let Some(r) = agent_reply(s, me) {
+        if let Some(mut r) = agent_reply(s, me) {
+            let own: Vec<&Value> = all.iter().filter(|c| inside(c) && c["parent"] == s["id"]).collect();
+            if !own.is_empty() {
+                r["steps"] = json!(own);
+            }
             out.push(r);
             continue;
         }
@@ -337,6 +349,10 @@ mod tests {
         assert_eq!(r[2]["tone"], "final");
         m["steps"][0]["output"] = json!("[Subagent hand-back] A note. The report follows:\n  pong\n  - a\nagentId: x1");
         assert_eq!(get(&m)[1]["blocks"][0]["html"], "pong");
+        // the sub-agent's own steps go in its card
+        m["steps"].as_array_mut().unwrap().push(json!({"id": "c", "kind": "command", "parent": "s", "status": "running", "offset": 9}));
+        let r = get(&m);
+        assert_eq!((r.len(), r[1]["steps"][0]["id"].as_str()), (3, Some("c")));
         m["pending"] = json!(true);
         assert!(get(&m).iter().all(|r| r["tone"].is_null()));
         // a simple answer needs no label; a plan always has one

@@ -31,7 +31,6 @@ ApplicationWindow {
         midlight: Theme.muted
     }
     readonly property bool ready: Hub.stage === "ready"
-    property bool sure: false
 
     Component.onCompleted: {
         const t = Hub.backend.testScript()
@@ -40,15 +39,19 @@ ApplicationWindow {
         Hub.backend.start()
     }
     onClosing: e => {
-        const busy = (Hub.uploads.pending || 0) > 0
-        if (!sure && (Hub.dirty || busy)) {
-            e.accepted = false
-            Hub.confirm(Hub.dirty ? "The open app has unsaved changes. Close anyway?" : "Uploads are still running. Close and stop them?", "Close", () => {
-                sure = true
-                win.close()
-            }, true)
-        }
+        // Keep the app running in the background when the window is closed.
+        e.accepted = false
+        win.hide()
     }
+    /// Real Quit (tray menu or Ctrl+Q), with the usual warning for unsaved work or uploads.
+    function requestQuit() {
+        const busy = (Hub.uploads.pending || 0) > 0
+        if (Hub.dirty || busy)
+            Hub.confirm(Hub.dirty ? "The open app has unsaved changes. Quit anyway?" : "Uploads are still running. Quit and stop them?", "Quit", () => Qt.quit(), true)
+        else
+            Qt.quit()
+    }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: win.requestQuit() }
     Loader { id: tester }
 
     Shortcut { sequence: "Alt+1"; onActivated: win.page(0) }
@@ -70,6 +73,8 @@ ApplicationWindow {
         function onViewerAsked(images, index) { viewer.show(images, index) }
         function onSaved(text) { okToast.show(text) }
         function onRaiseAsked() {
+            if (!win.visible)
+                win.show()
             if (win.visibility === Window.Minimized)
                 win.showNormal()
             win.raise()
@@ -213,6 +218,13 @@ ApplicationWindow {
                         else
                             out()
                     }
+                }
+                Btn {
+                    small: true
+                    ghost: true
+                    text: "Quit"
+                    tip: "Quit Agent Hub (Ctrl+Q). Closing the window only hides it."
+                    onClicked: win.requestQuit()
                 }
             }
         }

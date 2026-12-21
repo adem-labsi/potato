@@ -19,6 +19,7 @@ Column {
     readonly property int commands: count(s => s.kind === "command")
     readonly property int renders: count(s => s.kind === "render")
     readonly property int failed: count(s => s.status === "error")
+    readonly property int busy: count(s => s.status === "running")
     readonly property int others: steps.length - thoughts - commands
     readonly property real total: steps.length ? (live ? Hub.now : Math.max(...steps.map(s => s.endedAt || s.startedAt))) - Math.min(...steps.map(s => s.startedAt)) : 0
 
@@ -93,6 +94,8 @@ Column {
             }
             Badge { visible: root.renders > 0; text: Hub.plural(root.renders, "render"); tone: "warn" }
             Badge { visible: root.failed > 0; text: root.failed + " failed"; tone: "err" }
+            // background work goes on after the agent moved on, when this group is closed
+            Badge { visible: !root.live && root.busy > 0; text: root.busy + " running"; tone: "ok" }
             Item { Layout.fillWidth: true }
             T {
                 text: Hub.elapsed(root.total)
@@ -171,7 +174,7 @@ Column {
                                     width: parent.width - 32 - dur.width - 6
                                     T {
                                         width: parent.width
-                                        text: item.s.label || ""
+                                        text: (item.s.label || "") + (item.s.background ? (item.s.status === "running" ? " · in the background" : " · ran in the background") : "")
                                         wrapMode: Text.Wrap
                                         font.pixelSize: Theme.xs
                                         font.italic: item.thought

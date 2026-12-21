@@ -24,8 +24,12 @@ static STREAM_ERROR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)stream 
 /// Progress reported while an agent runs. `offset` is the length of the reply's text at that point
 /// (default: what was streamed so far).
 pub enum ToolEv {
-    Start { id: String, name: String, input: Value, at: Option<i64>, offset: Option<usize> },
+    /// `parent`: the sub-agent's call this one was made by
+    Start { id: String, name: String, input: Value, at: Option<i64>, offset: Option<usize>, parent: Option<String> },
     End { id: String, error: bool, output: String },
+    /// A call that keeps working after it returned (a background command or sub-agent): `status` is None when it
+    /// went to the background, then its outcome ("completed", "failed", "killed"…) with what it printed or answered.
+    Task { id: String, status: Option<String>, output: String },
     Thought { id: String, text: String, offset: Option<usize> },
 }
 pub trait Sink: Send + Sync {
@@ -135,7 +139,39 @@ fn pick(c: &[&str], n: usize) -> String {
 /// Claude style: "Claude AI usage limit reached|1735689600"
 fn parse_reset(text: &str) -> Option<i64> {
     static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\|(\d{10})\b").unwrap());
-    Some(RE.captures(text)?[1].parse::<i64>().ok()? * 1000)
+    match RE.captures(text) {
+        Some(c) => Some(c[1].parse::<i64>().ok()? * 1000),
+        None => parse_reset_words(text, chrono::Local::now()),
+    }
+}
+/// "You've hit your 5-hour limit · resets 8:10pm (UTC)" or "… resets Dec 21, 9am (…)": Claude Code writes the
+/// time in its own time zone, which is the hub's (same machine). The next such time from `now`.
+fn parse_reset_words<Tz: chrono::TimeZone>(text: &str, now: chrono::DateTime<Tz>) -> Option<i64> {
+    use chrono::{Datelike, Duration, NaiveDate, NaiveTime};
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\bresets\s+(?:at\s+)?(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)\b").unwrap()
+    });
+    let c = RE.captures(text)?;
+    let (h, m): (u32, u32) = (c[3].parse().ok()?, c.get(4).map_or(Some(0), |m| m.as_str().parse().ok())?);
+    let h = h % 12 + if c[5].eq_ignore_ascii_case("pm") { 12 } else { 0 };
+    let time = NaiveTime::from_hms_opt(h, m, 0)?;
+    let today = now.date_naive();
+    let date = match (c.get(1), c.get(2)) {
+        (Some(mon), Some(day)) => {
+            let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+            let mon = months.iter().position(|x| x.eq_ignore_ascii_case(mon.as_str()))? as u32 + 1;
+            let day: u32 = day.as_str().parse().ok()?;
+            let d = NaiveDate::from_ymd_opt(today.year(), mon, day)?;
+            // December's limit that resets in January
+            if d < today - Duration::days(1) { NaiveDate::from_ymd_opt(today.year() + 1, mon, day)? } else { d }
+        }
+        _ => today,
+    };
+    let mut at = now.timezone().from_local_datetime(&date.and_time(time)).earliest()?;
+    if at <= now && c.get(1).is_none() {
+        at = at + Duration::days(1);
+    }
+    Some(at.timestamp_millis())
 }
 fn nonempty_str(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty())
@@ -175,6 +211,8 @@ async fn run_claude(job: Job, sink: &dyn Sink) -> RunResult {
     let mut streamed = String::new();
     let (mut model, mut context, mut usage) = (String::new(), 0, None);
     let (mut blocked, mut resets, mut compacted) = (false, None, false);
+    // the last words of each sub-agent, by the call that started it: its answer once it works in the background
+    let mut said: HashMap<String, String> = HashMap::new();
     let mut on_line = |line: &str| {
         let Some(ev) = parse_json::<Value>(line) else { return };
         if let Some(s) = nonempty_str(&ev["session_id"]) {
@@ -196,13 +234,29 @@ async fn run_claude(job: Job, sink: &dyn Sink) -> RunResult {
             }
         } else if ev["type"] == "rate_limit_event" {
             let i = &ev["rate_limit_info"];
-            blocked = i["status"] == "rejected" && !truthy(&i["isUsingOverage"]);
-            resets = i["resetsAt"].as_i64().map(|s| s * 1000);
+            // one event per kind of limit: a later "allowed" one doesn't lift a limit that was reached
+            if i["status"] == "rejected" && !truthy(&i["isUsingOverage"]) {
+                blocked = true;
+                resets = resets.max(i["resetsAt"].as_i64().map(|s| s * 1000));
+            }
         } else if ev["subtype"] == "compact_boundary" {
             compacted = true;
+        } else if ev["type"] == "system" && ev["subtype"] == "task_started" && truthy(&ev["is_backgrounded"]) {
+            if let Some(id) = nonempty_str(&ev["tool_use_id"]) {
+                sink.tool(ToolEv::Task { id: id.into(), status: None, output: String::new() });
+            }
+        } else if ev["type"] == "system" && ev["subtype"] == "task_notification" {
+            if let Some(id) = nonempty_str(&ev["tool_use_id"]) {
+                let out = said.remove(id).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
+                    let file = nonempty_str(&ev["output_file"]).map(task_output).unwrap_or_default();
+                    if file.trim().is_empty() { js_str(&ev["summary"]) } else { file }
+                });
+                sink.tool(ToolEv::Task { id: id.into(), status: Some(js_str(&ev["status"])), output: out });
+            }
         } else if ev["type"] == "assistant" {
             // a sub-agent's own words aren't part of the reply; its tool calls are shown as steps
             let sub = truthy(&ev["parent_tool_use_id"]);
+            let parent = nonempty_str(&ev["parent_tool_use_id"]).map(String::from);
             let m = &ev["message"];
             if !sub && m["usage"].is_object() && m["model"] != "<synthetic>" {
                 let n = |k: &str| m["usage"][k].as_i64().unwrap_or(0);
@@ -218,7 +272,12 @@ async fn run_claude(job: Job, sink: &dyn Sink) -> RunResult {
                             thoughts += 1;
                         }
                     }
-                    Some("text") if !sub => {
+                    Some("text") if sub => {
+                        if let (Some(p), Some(t)) = (&parent, nonempty_str(&c["text"])) {
+                            said.insert(p.clone(), t.into());
+                        }
+                    }
+                    Some("text") => {
                         if let Some(t) = nonempty_str(&c["text"]) {
                             let chunk = match t.strip_prefix(streamed.as_str()).filter(|_| !streamed.is_empty()) {
                                 Some(rest) => rest.to_string(),
@@ -237,6 +296,7 @@ async fn run_claude(job: Job, sink: &dyn Sink) -> RunResult {
                         input: c["input"].clone(),
                         at: None,
                         offset: None,
+                        parent: parent.clone(),
                     }),
                     _ => {}
                 }
@@ -290,6 +350,21 @@ async fn run_claude(job: Job, sink: &dyn Sink) -> RunResult {
         }
     }
     r
+}
+
+/// The end of what a background task wrote to its output file.
+fn task_output(path: &str) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 16_000;
+    let Ok(mut f) = fs::File::open(path) else { return String::new() };
+    let len = f.metadata().map_or(0, |m| m.len());
+    let _ = f.seek(SeekFrom::Start(len.saturating_sub(TAIL)));
+    let mut b = vec![];
+    let _ = f.take(TAIL).read_to_end(&mut b);
+    let t = String::from_utf8_lossy(&b);
+    // a cut-off first line is dropped
+    let t = if len > TAIL { t.split_once('\n').map_or(&*t, |x| x.1) } else { &t };
+    t.trim_end().to_string()
 }
 
 /// Commands that need Claude's own terminal, change the setup shared by everyone, or that the app does itself.
@@ -481,6 +556,7 @@ async fn run_opencode(job: Job, sink: &dyn Sink) -> RunResult {
                     input: state["input"].clone(),
                     at: at.map(|x| x as i64).filter(|x| *x != 0),
                     offset: None,
+                    parent: None,
                 });
             }
             if state["status"] == "completed" || state["status"] == "error" {
@@ -794,7 +870,7 @@ impl Follow<'_> {
                 asking |= !done && is_question_tool(name);
                 let prev = self.tools.get(&id).copied();
                 if prev.is_none() {
-                    self.sink.tool(ToolEv::Start { id: id.clone(), name: name.into(), input: b["input"].clone(), at: None, offset: at });
+                    self.sink.tool(ToolEv::Start { id: id.clone(), name: name.into(), input: b["input"].clone(), at: None, offset: at, parent: None });
                 }
                 if done && prev != Some(true) {
                     self.sink.tool(ToolEv::End { id: id.clone(), error: false, output: output_text(&b["output"]) });
@@ -1030,6 +1106,14 @@ mod tests {
         assert!(!LIMIT.is_match("error 14290"));
         assert_eq!(parse_reset("reached|1735689600"), Some(1_735_689_600_000));
         assert_eq!(parse_reset("reached|17356"), None);
+        use chrono::{TimeZone, Utc};
+        let now = Utc.with_ymd_and_hms(2026, 12, 20, 16, 17, 0).unwrap();
+        let at = |t: &str| parse_reset_words(t, now).map(|ms| Utc.timestamp_millis_opt(ms).unwrap().to_rfc3339());
+        assert_eq!(at("You've hit your 5-hour limit · resets 8:10pm (UTC)").as_deref(), Some("2026-12-20T20:10:00+00:00"));
+        assert_eq!(at("limit · resets 9am (Europe/Paris)").as_deref(), Some("2026-12-21T09:00:00+00:00"));
+        assert_eq!(at("weekly limit · resets Jan 2, 12am").as_deref(), Some("2027-01-02T00:00:00+00:00"));
+        assert_eq!(at("resets Dec 22 at 3:30pm").as_deref(), Some("2026-12-22T15:30:00+00:00"));
+        assert_eq!(at("nothing here"), None);
     }
 
     #[test]

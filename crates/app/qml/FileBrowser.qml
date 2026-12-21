@@ -49,7 +49,7 @@ Rectangle {
         })
     }
     function view(e) {
-        Hub.viewerAsked(images.map(i => ({ root: "me", path: full(join(i.name)), name: i.name, size: i.size })), images.indexOf(e))
+        Hub.viewerAsked(images.map(i => ({ root: "me", path: full(join(i.name)), name: i.name, size: i.size })), images.findIndex(i => i.name === e.name))
     }
     function openEntry(e) {
         if (e.dir)

@@ -92,6 +92,8 @@ struct Running {
     act: Activity,
     /// ids of the steps in progress, oldest first
     steps: Vec<String>,
+    /// ids of the steps still working in the background after their call returned
+    tasks: Vec<String>,
 }
 
 struct Job {
@@ -136,6 +138,8 @@ struct Inner {
     moved: HashMap<String, Key>,
     /// chats whose run was interrupted to send the next queued message
     forced: HashSet<Key>,
+    /// runs paused after their active tool calls finished so a queued message can go next
+    steering: HashSet<Key>,
     jobs: HashMap<String, Job>,
 }
 
@@ -182,6 +186,7 @@ fn parse_conversation(v: &Value) -> (Conversation, bool) {
         options: serde_json::from_value(v["options"].clone()).unwrap_or_default(),
         fork: truthy(&v["fork"]),
         queue: serde_json::from_value(v["queue"].clone()).unwrap_or_default(),
+        resume: serde_json::from_value(v["resume"].clone()).ok().filter(|_| v["resume"].is_object()),
         title: v["title"].as_str().map(Into::into),
         ..Default::default()
     };
@@ -410,6 +415,7 @@ fn archive(user: &str, project: &str, agent: &str, c: &Conversation) -> Res<()> 
         return Ok(());
     }
     let mut c = c.clone();
+    c.resume = None;
     if c.title.is_none() {
         let first = c.messages.iter().find(|m| m.role == "user" && m.from.is_none()).or(c.messages.first());
         c.title = first.map(|m| title_of(&m.text));
@@ -483,6 +489,7 @@ impl Hub {
                 run_tokens: HashMap::new(),
                 moved: HashMap::new(),
                 forced: HashSet::new(),
+                steering: HashSet::new(),
                 jobs: HashMap::new(),
             }),
             events: broadcast::channel(4096).0,
@@ -503,6 +510,19 @@ impl Hub {
     /// Background work: saving, file notifications, ended limits. Call once, inside the runtime.
     pub fn start(&'static self) {
         skills::sync_global();
+        // load saved chats now so paused runs continue after a restart even before the app reconnects
+        {
+            let names: Vec<String> = fs::read_dir(chats_dir())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| Some(e.file_name().to_string_lossy().strip_suffix(".json")?.to_string()))
+                .collect();
+            let mut g = lock(&self.inner);
+            for name in names.into_iter().filter(|u| users::get(u).is_some()) {
+                g.chats_of(&name);
+            }
+        }
         files::watch_roots(move || self.emit(None, Event::Live(r#"{"type":"files"}"#.into())));
         tokio::spawn(async move {
             loop {
@@ -512,7 +532,7 @@ impl Hub {
             }
         });
         tokio::spawn(async move {
-            let mut t = tokio::time::interval(Duration::from_secs(15));
+            let mut t = tokio::time::interval(Duration::from_secs(1));
             loop {
                 t.tick().await;
                 let mut g = lock(&self.inner);
@@ -524,8 +544,80 @@ impl Hub {
                 if changed {
                     self.changed_in(&mut g);
                 }
+                drop(g);
+                self.resume_ready();
             }
         });
+    }
+
+    /// Start every paused run whose agent is free again (its limit reset or was cleared).
+    fn resume_ready(&'static self) {
+        let keys: Vec<Key> = {
+            let g = lock(&self.inner);
+            let mut out = vec![];
+            for (user, chats) in &g.chats {
+                for (ck, c) in chats {
+                    if c.resume.is_none() {
+                        continue;
+                    }
+                    let (project, agent) = ck.split_once('/').unwrap_or((PERSONAL_ID, ck.as_str()));
+                    let k = key(user, project, agent);
+                    if !g.busy.contains(&k) && g.data.agents.get(base(agent)).is_some_and(available) {
+                        out.push(k);
+                    }
+                }
+            }
+            out
+        };
+        for k in keys {
+            let (p, project) = {
+                let mut g = lock(&self.inner);
+                if g.busy.contains(&k) {
+                    continue;
+                }
+                let Ok(project) = projects::get(&k.0, &k.1) else { continue };
+                if !g.data.agents.get(base(&k.2)).is_some_and(available) {
+                    continue;
+                }
+                if let Some(a) = g.data.agents.get_mut(base(&k.2)) {
+                    if a.limited_until.is_some_and(|t| t <= now_ms()) {
+                        a.limited_until = None;
+                    }
+                }
+                let ck = chat_key(&k.1, &k.2);
+                let Some(c) = g.chats.get_mut(&k.0).and_then(|ch| ch.get_mut(&ck)) else { continue };
+                let Some(mut p) = c.resume.take() else { continue };
+                match c.messages.iter_mut().find(|m| m.id == p.reply) {
+                    Some(m) => {
+                        m.role = "assistant".into();
+                        m.text.clear();
+                        m.pending = Some(true);
+                        m.note = None;
+                        m.questions = None;
+                        m.answered = None;
+                        m.steps = Some(vec![]);
+                        m.ended_at = None;
+                        m.run = None;
+                        m.at = now_ms();
+                    }
+                    None => {
+                        p.reply = Uuid::new_v4().to_string();
+                        c.messages.push(ChatMessage {
+                            id: p.reply.clone(),
+                            role: "assistant".into(),
+                            at: now_ms(),
+                            pending: Some(true),
+                            steps: Some(vec![]),
+                            ..Default::default()
+                        });
+                    }
+                }
+                g.busy.insert(k.clone());
+                self.user_changed(&mut g, &k.0);
+                (p, project)
+            };
+            tokio::spawn(self.turn(k, p.text, p.files, project, p.reply, p.plan));
+        }
     }
 
     /// Stop every run, give them a moment to end, and save.
@@ -703,7 +795,7 @@ impl Hub {
         Ok(())
     }
 
-    pub async fn connect(&self, id: &str) -> Res<(bool, String)> {
+    pub async fn connect(&'static self, id: &str) -> Res<(bool, String)> {
         let (kind, model) = {
             let mut g = lock(&self.inner);
             let a = g.agent_mut(id)?;
@@ -723,6 +815,10 @@ impl Hub {
             a.enabled = false;
         }
         self.changed_in(&mut g);
+        drop(g);
+        if ok {
+            self.resume_ready();
+        }
         Ok((ok, info))
     }
 
@@ -732,7 +828,7 @@ impl Hub {
         self.changed_in(&mut g);
         Ok(())
     }
-    pub fn set_enabled(&self, id: &str, on: bool) -> Res<()> {
+    pub fn set_enabled(&'static self, id: &str, on: bool) -> Res<()> {
         self.edit(|g| {
             let a = g.agent_mut(id)?;
             if on && !a.connected {
@@ -740,7 +836,11 @@ impl Hub {
             }
             a.enabled = on;
             Ok(())
-        })
+        })?;
+        if on {
+            self.resume_ready();
+        }
+        Ok(())
     }
     pub fn set_model(&self, id: &str, model: &str) -> Res<()> {
         self.edit(|g| {
@@ -780,11 +880,13 @@ impl Hub {
             Ok(())
         })
     }
-    pub fn clear_limit(&self, id: &str) -> Res<()> {
+    pub fn clear_limit(&'static self, id: &str) -> Res<()> {
         self.edit(|g| {
             g.agent_mut(id)?.limited_until = None;
             Ok(())
-        })
+        })?;
+        self.resume_ready();
+        Ok(())
     }
     /// Shared across every agent: changing the list applies to all of them.
     pub fn set_connectors(&self, ids: &Value) -> Res<()> {
@@ -837,10 +939,13 @@ impl Hub {
     /// Stop this user's running turn on the agent (kills its CLI and everything it started).
     pub fn stop(&self, user: &str, id: &str) -> Res<()> {
         let project = selected(user)?.id;
-        let g = lock(&self.inner);
+        let mut g = lock(&self.inner);
+        let k = key(user, &project, id);
         let name = &g.agent(id)?.name;
-        let c = g.controllers.get(&key(user, &project, id));
+        let c = g.controllers.get(&k);
         c.ok_or_else(|| format!("{name} is not running anything for you."))?.cancel();
+        g.forced.remove(&k);
+        g.steering.remove(&k);
         Ok(())
     }
 
@@ -899,7 +1004,8 @@ impl Hub {
             self.begin(&mut g, user, text, files, project, &id)?;
             return Ok((id, false));
         }
-        if g.busy.contains(&k) && how != Delivery::Now {
+        let waiting = g.busy.contains(&k) || g.conv(user, &project.id, &id).resume.is_some();
+        if waiting && how != Delivery::Now {
             let q = &mut g.conv(user, &project.id, &id).queue;
             if q.len() >= MAX_QUEUE {
                 return Err("Too many messages are waiting already.".into());
@@ -911,6 +1017,21 @@ impl Hub {
             }
             self.user_changed(&mut g, user);
             return Ok((id, true));
+        }
+        // Ctrl+Enter with messages already waiting and no run to interrupt: send the queue and this draft together
+        if how == Delivery::Force && !g.conv(user, &project.id, &id).queue.is_empty() {
+            let q = &mut g.conv(user, &project.id, &id).queue;
+            if q.len() >= MAX_QUEUE {
+                return Err("Too many messages are waiting already.".into());
+            }
+            q.push(Queued { id: Uuid::new_v4().to_string(), text: text.into(), files });
+            g.forced.insert(k.clone());
+            self.advance(&mut g, &k, &project, true);
+            self.user_changed(&mut g, user);
+            return Ok((id, true));
+        }
+        if g.conv(user, &project.id, &id).resume.is_some() {
+            return Err("This chat is waiting for a limit to reset.".into());
         }
         self.begin(&mut g, user, text, files, project, &id)?;
         Ok((id, false))
@@ -929,6 +1050,10 @@ impl Hub {
             return;
         }
         let c = g.conv(&k.0, &k.1, &k.2);
+        // a paused run goes first; a waiting message follows when it is done
+        if c.resume.is_some() {
+            return;
+        }
         // a waiting message must not take the place of an answer the agent asked for
         let asks = c.messages.last().is_some_and(|m| m.answered != Some(true) && m.questions.as_ref().is_some_and(|q| !q.is_empty()));
         if c.queue.is_empty() || !(forced || went_well && !asks) {
@@ -1104,7 +1229,9 @@ impl Hub {
         let id = g.agent(id)?.id.clone();
         let file = past_file(user, &project, &id, chat)?;
         let v = fs::read_to_string(&file).ok().and_then(|s| parse_json::<Value>(&s)).ok_or("That chat is no longer there.")?;
-        self.replace_chat(&mut g, user, &project, &id, parse_conversation(&v).0)?;
+        let mut old = parse_conversation(&v).0;
+        old.resume = None;
+        self.replace_chat(&mut g, user, &project, &id, old)?;
         self.user_changed(&mut g, user);
         drop(g);
         // only once it is safely stored with the current chats
@@ -1156,22 +1283,49 @@ impl Hub {
             let mut g = lock(&self.inner);
             k = g.moved.remove(&reply).unwrap_or(k);
             g.busy.remove(&k);
+            let steering = g.steering.remove(&k);
             // the files the user attached aren't output of the run
             if let Some(out) = g.message(&k, &reply).and_then(|m| m.files.as_mut()) {
                 out.retain(|f| !files.iter().any(|x| x.root == f.root && x.path == f.path));
             }
             g.finish(&k, &reply, &r);
+            if steering && r.killed.is_some() {
+                // paused between tool calls so a queued message can go next: the work done so far stays
+                if let Some(m) = g.message(&k, &reply) {
+                    m.role = "assistant".into();
+                    if m.text == "(no reply)" {
+                        m.text.clear();
+                    }
+                    m.note = None;
+                }
+            }
             if r.ok || r.killed.is_some() || !r.limited {
-                self.advance(&mut g, &k, &project, r.ok);
+                self.advance(&mut g, &k, &project, r.ok || steering);
                 return self.user_changed(&mut g, &user);
             }
             g.forced.remove(&k);
-            // rate limit: park this agent, hand the message to the next one
+            // rate limit: park this agent, hand the message to the next free one, or keep it for after the reset
             let until = g.park(&k.2, &r);
-            let next = g.active_id(&tried).filter(|_| !is_task(&k.2));
+            let next = if is_task(&k.2) {
+                None
+            } else {
+                g.data
+                    .order
+                    .iter()
+                    .find(|n| {
+                        !tried.contains(*n)
+                            && g.data.agents.get(*n).is_some_and(available)
+                            && !g.busy.contains(&key(&k.0, &k.1, n))
+                    })
+                    .cloned()
+            };
+            if next.is_none() {
+                g.conv(&k.0, &k.1, &k.2).resume =
+                    Some(PendingRun { reply: reply.clone(), text: text.clone(), files: files.clone(), plan });
+            }
             let then = match next.as_ref().and_then(|n| g.data.agents.get(n)) {
                 Some(n) => format!(" Handing off to {}.", n.name),
-                None => " No other agent available.".into(),
+                None => " Will resume automatically when the limit resets.".into(),
             };
             let why = r.error.filter(|e| !e.is_empty()).map(|e| format!("\n\n{e}")).unwrap_or_default();
             if let Some(m) = g.message(&k, &reply) {
@@ -1185,10 +1339,6 @@ impl Hub {
             let waiting = std::mem::take(&mut g.conv(&k.0, &k.1, &k.2).queue);
             k.2 = next;
             g.conv(&k.0, &k.1, &k.2).queue.extend(waiting);
-            if g.busy.contains(&k) {
-                eprintln!("send failed: {} is busy; resend in a moment.", k.2);
-                return;
-            }
             reply = g.claim(&k, &text, &files, None);
             self.user_changed(&mut g, &user);
         }
@@ -1273,7 +1423,7 @@ impl Hub {
                 return RunResult { error: Some(format!("Unknown agent {agent}")), ..Default::default() };
             };
             let act = Activity { message_id: reply.into(), started_at: t0, phase: "starting", label: "Starting…".into(), kind: None, step_started_at: t0 };
-            g.running.insert(k.clone(), Running { act, steps: vec![] });
+            g.running.insert(k.clone(), Running { act, steps: vec![], tasks: vec![] });
             g.controllers.insert(k.clone(), cancel.clone());
             let ctx = RunContext { user: user.clone(), agent: agent.clone(), project: k.1.clone(), role, reply: reply.into() };
             g.run_tokens.insert(token.clone(), ctx);
@@ -1333,7 +1483,7 @@ impl Hub {
         let files = tokio::task::spawn_blocking(move || files::generated_files(&u, &scope, t0, &text)).await.unwrap_or_default();
         let mut g = lock(&self.inner);
         let k = &g.place(k, reply);
-        let open = g.running.remove(k).map(|r| r.steps).unwrap_or_default();
+        let open: Vec<String> = g.running.remove(k).map(|r| [r.steps, r.tasks].concat()).unwrap_or_default();
         if let Some(m) = g.message(k, reply) {
             let now = now_ms();
             for s in m.steps.iter_mut().flatten().filter(|s| open.contains(&s.id) && s.status == "running") {
@@ -1341,7 +1491,14 @@ impl Hub {
                 s.ended_at = Some(now);
             }
             m.ended_at = Some(now);
-            m.files = Some(files);
+            // keep the files found before a limit or a steered pause, and add the new ones
+            let mut all = m.files.take().unwrap_or_default();
+            for f in files {
+                if !all.iter().any(|x| x.root == f.root && x.path == f.path) {
+                    all.push(f);
+                }
+            }
+            m.files = Some(all);
         }
         r
     }
@@ -1516,7 +1673,8 @@ impl Running {
     }
     /// Show the latest step in progress, or "Thinking…".
     fn refresh(&mut self, steps: &[Step]) {
-        match self.steps.last().and_then(|id| steps.iter().rev().find(|s| s.id == *id)) {
+        let last = |ids: &[String]| ids.last().and_then(|id| steps.iter().rev().find(|s| s.id == *id)).cloned();
+        match last(&self.steps).or_else(|| last(&self.tasks)) {
             Some(s) => self.set("working", &s.label, Some(s.kind.clone()), s.started_at),
             None => self.set("thinking", "Thinking…", None, now_ms()),
         }
@@ -1561,6 +1719,7 @@ impl Sink for Live {
             let over = steps.len().saturating_sub(MAX_STEPS);
             steps.drain(..over);
         };
+        let mut idle_tools = false;
         let shown = match ev {
             ToolEv::Thought { id, text, offset } => {
                 let input = Some(clip(&text, 6000, 0));
@@ -1584,10 +1743,11 @@ impl Sink for Live {
                     s
                 }
             }
-            ToolEv::Start { id, name, input, at, offset } => {
+            ToolEv::Start { id, name, input, at, offset, parent } => {
                 let i = describe_call(&name, &input);
                 let s = Step {
                     id: id.clone(),
+                    parent,
                     label: i.label,
                     detail: i.detail,
                     kind: i.kind.into(),
@@ -1606,27 +1766,70 @@ impl Sink for Live {
             ToolEv::End { id, error, output } => {
                 let Some(i) = run.steps.iter().position(|x| *x == id) else { return };
                 run.steps.remove(i);
-                let done = steps.iter_mut().rev().find(|s| s.id == id).map(|s| {
-                    // a question that made it into the chat isn't a failure, even if the CLI's own form can't open
-                    let asked = s.kind == "ask" && asked_any;
-                    s.status = if error && !asked { "error" } else { "done" }.into();
-                    s.ended_at = Some(now_ms());
-                    if asked {
-                        s.input = None;
-                    } else if !output.is_empty() {
-                        // another agent's answer is kept longer than a command's output
-                        let reply = s.kind == "agent" || s.kind == "relay";
-                        s.output = Some(if reply { clip(&output, 12_000, 2_000) } else { clip_output(&output) });
-                    }
+                idle_tools = run.steps.is_empty();
+                if run.tasks.contains(&id) {
+                    // it only went to the background: it ends with its task
+                    run.refresh(steps);
+                    let Some(s) = steps.iter().rev().find(|s| s.id == id) else { return };
                     s.clone()
-                });
+                } else {
+                    let done = steps.iter_mut().rev().find(|s| s.id == id).map(|s| {
+                        // a question that made it into the chat isn't a failure, even if the CLI's own form can't open
+                        let asked = s.kind == "ask" && asked_any;
+                        s.status = if error && !asked { "error" } else { "done" }.into();
+                        s.ended_at = Some(now_ms());
+                        if asked {
+                            s.input = None;
+                        } else if !output.is_empty() {
+                            // another agent's answer is kept longer than a command's output
+                            let reply = s.kind == "agent" || s.kind == "relay";
+                            s.output = Some(if reply { clip(&output, 12_000, 2_000) } else { clip_output(&output) });
+                        }
+                        s.clone()
+                    });
+                    run.refresh(steps);
+                    let Some(s) = done else { return };
+                    s
+                }
+            }
+            ToolEv::Task { id, status: None, .. } => {
+                let Some(s) = steps.iter_mut().rev().find(|s| s.id == id) else { return };
+                s.background = true;
+                if !run.tasks.contains(&id) {
+                    run.tasks.push(id);
+                }
+                s.clone()
+            }
+            ToolEv::Task { id, status: Some(status), output } => {
+                // tasks that didn't go to the background ended with their call
+                let Some(i) = run.tasks.iter().position(|x| *x == id) else { return };
+                run.tasks.remove(i);
+                let Some(s) = steps.iter_mut().rev().find(|s| s.id == id) else { return };
+                s.status = if status == "completed" { "done" } else { "error" }.into();
+                s.ended_at = Some(now_ms());
+                let output = if output.trim().is_empty() && status != "completed" { format!("The task {status}.") } else { output };
+                if !output.is_empty() {
+                    let reply = s.kind == "agent" || s.kind == "relay";
+                    s.output = Some(if reply { clip(&output, 12_000, 2_000) } else { clip_output(&output) });
+                }
+                let s = s.clone();
                 run.refresh(steps);
-                let Some(s) = done else { return };
                 s
             }
         };
         let ev = json!({ "type": "step", "agentId": k.2, "messageId": self.reply, "step": shown, "activity": run.act });
         self.hub.live(k, ev);
+        if idle_tools && !asked_any {
+            // Claude Code passes queued messages in as soon as the running tool calls finish
+            let ck = chat_key(&k.1, &k.2);
+            let waiting = g.chats.get(&k.0).and_then(|c| c.get(&ck)).is_some_and(|c| !c.queue.is_empty() && c.resume.is_none());
+            if waiting && g.forced.insert(k.clone()) {
+                g.steering.insert(k.clone());
+                if let Some(c) = g.controllers.get(k) {
+                    c.cancel();
+                }
+            }
+        }
     }
 }
 

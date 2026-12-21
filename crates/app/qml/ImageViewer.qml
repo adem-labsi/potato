@@ -19,7 +19,7 @@ Popup {
         if (!list.length)
             return close()
         images = list
-        index = i
+        index = i >= 0 && i < list.length ? i : 0
         reset()
         open()
     }
