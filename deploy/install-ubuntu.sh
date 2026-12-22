@@ -53,7 +53,7 @@ install_packages() {
 	sudo apt-get update -y
 	if [ "$RUNTIME" = podman ]; then
 		say "Installing podman and tools"
-		sudo apt-get install -y podman uidmap slirp4netns passt curl ca-certificates openssl
+		sudo apt-get install -y podman uidmap slirp4netns passt catatonit curl ca-certificates openssl
 	else
 		say "Using the installed docker"
 		sudo apt-get install -y curl ca-certificates openssl
@@ -137,12 +137,15 @@ EnvironmentFile=$ENV_FILE
 # only reachable from this machine; Caddy (or an SSH tunnel) is the way in
 PublishPort=127.0.0.1:$PORT:3000
 UserNS=keep-id:uid=1000,gid=1000
+# a tiny init as PID 1 reaps the jobs agents leave running in the background when they end
+PodmanArgs=--init
 Volume=$NAME-data:/data
 Volume=$NAME-claude:/home/node/.claude
 Volume=$NAME-opencode-share:/home/node/.local/share/opencode
 Volume=$NAME-opencode-config:/home/node/.config/opencode
 Volume=$NAME-manicode:/home/node/.config/manicode
 Volume=$NAME-agents:/home/node/.agents
+Volume=$NAME-cache:/cache
 Volume=$DATA_ROOT/workspace:/workspace:Z
 Volume=$DATA_ROOT/shared:/shared:Z
 Volume=$DATA_ROOT/scratchpad:/scratchpad:Z
@@ -201,11 +204,11 @@ start() {
 		docker rm -f "$NAME" >/dev/null 2>&1 || true
 		local user=(--user "$(id -u):$(id -g)")
 		docker info 2>/dev/null | grep -qi rootless && user=(--user 0:0 -e IS_SANDBOX=1)
-		docker run -d --name "$NAME" "${user[@]}" --env-file "$ENV_FILE" --restart unless-stopped \
+		docker run -d --name "$NAME" --init "${user[@]}" --env-file "$ENV_FILE" --restart unless-stopped \
 			-p "127.0.0.1:$PORT:3000" \
 			-v "$NAME-data":/data -v "$NAME-claude":/home/node/.claude \
 			-v "$NAME-opencode-share":/home/node/.local/share/opencode -v "$NAME-opencode-config":/home/node/.config/opencode \
-			-v "$NAME-manicode":/home/node/.config/manicode -v "$NAME-agents":/home/node/.agents \
+			-v "$NAME-manicode":/home/node/.config/manicode -v "$NAME-agents":/home/node/.agents -v "$NAME-cache":/cache \
 			-v "$DATA_ROOT/workspace":/workspace -v "$DATA_ROOT/shared":/shared \
 			-v "$DATA_ROOT/scratchpad":/scratchpad -v "$DATA_ROOT/users":/users \
 			"$IMAGE" >/dev/null

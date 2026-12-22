@@ -1,0 +1,6 @@
+# Node packages installed globally for every project (NODE_PATH points at them, so require() finds them).
+# puppeteer-core drives the image's Chromium ($CHROME_PATH): HTML/CSS titles rendered frame by frame, pages,
+# screenshots. Changing this file makes the next build fetch the toolbox again.
+puppeteer-core
+pngjs
+ws

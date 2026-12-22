@@ -1,12 +1,15 @@
 # Sourced by run.sh and desktop/install.sh before they build the image.
 #
-# A rebuild keeps the ArtCraft apps, Blender and the agent CLIs that are in the current image: they are
+# A rebuild keeps the ArtCraft apps, Blender, the agent CLIs and the agents' toolbox (Python, Node and their
+# packages) that are in the current image: they are
 # copied out of it once into $KEEP_DIR and handed to the build as named contexts, which replace the
 # stages that would download them. So rebuilding the hub (even after changing crates/tools) downloads and
 # unpacks nothing. Only the very first build, with no image yet, fetches them.
 #
-#   UPDATE=1                        fetch the latest stable ArtCraft apps, Blender and agent CLIs
-#   UPDATE=artcraft,blender,cli     only some of them
+#   UPDATE=1                        fetch the latest stable ArtCraft apps, Blender, agent CLIs and toolbox
+#   UPDATE=artcraft,blender,cli,tools   only some of them
+# The toolbox is also fetched again when toolbox/requirements.txt or toolbox/npm.txt no longer match the
+# lists it was built from.
 #
 # Usage: keep_versions <runtime> <image>   → fills KEEP_ARGS (build flags); keep_versions_done after a
 # successful build forgets the copies that were updated, so the next rebuild keeps the new versions.
@@ -54,7 +57,11 @@ _keep_stage() {
 			_keep_warn "$label: couldn't copy it out of $img; the build will fetch it"
 		fi
 	fi
-	if [ -e "$dest/$probe" ]; then
+	if [ -e "$dest/$probe" ] && ! _keep_current "$stage" "$dest"; then
+		_keep_say "$label: what it is built from changed, fetching it again"
+		KEEP_ARGS+=(--build-arg "REFRESH_${stage^^}=$(date +%s)")
+		KEEP_UPDATED+=("$dest")
+	elif [ -e "$dest/$probe" ]; then
 		_keep_say "$label: keeping the current version ($dest)"
 		KEEP_ARGS+=(--build-context "$stage=$dest")
 	else
@@ -62,10 +69,20 @@ _keep_stage() {
 	fi
 }
 
+# A kept stage still fits unless the files it was built from changed (the toolbox's package lists).
+_keep_current() { # stage dest
+	[ "$1" = toolbox ] || return 0
+	local f
+	for f in requirements.txt npm.txt; do
+		cmp -s "toolbox/$f" "$2/opt/toolbox/$f" || return 1
+	done
+}
+
 keep_versions() { # runtime image
 	_keep_stage "$1" "$2" artcraft artcraft "ArtCraft apps" opt/artcraft/bin/wordcraft-cli /opt/artcraft
 	_keep_stage "$1" "$2" blender blender "Blender" opt/blender/blender /opt/blender
 	_keep_stage "$1" "$2" agentcli cli "Agent CLIs" opt/agents/claude /opt/agents /opt/freebuff
+	_keep_stage "$1" "$2" toolbox tools "Agent toolbox" opt/toolbox/py/bin/python3 /opt/toolbox
 }
 
 keep_versions_done() {

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# gpu-run: heavy GPU work one job at a time, across every project and agent of this hub.
+#
+#   gpu-run [--label TEXT] [--wait SECONDS] CMD ARGS…   wait for the GPU, then run CMD while holding it
+#   gpu-run --try CMD ARGS…                             don't wait: exit 75 at once when the GPU is taken
+#   gpu-run --status                                     who holds the GPU, and what nvidia-smi says
+#
+# Use it for anything that fills GPU memory for minutes: Cycles renders, NVENC encodes of a whole film, CUDA
+# compositing. A test frame or a short preview doesn't need it. The lock lives in the shared
+# cache, so it holds across projects; the command's child processes keep it until they end.
+set -uo pipefail
+dir=${AGENT_HUB_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}}/locks
+mkdir -p "$dir" 2>/dev/null || dir=${TMPDIR:-/tmp}
+lock=$dir/gpu.lock holder=$dir/gpu.holder
+
+status() {
+	if [ -e "$lock" ] && ! flock -n "$lock" true 2>/dev/null; then
+		echo "GPU: taken by ${1:-}$(cat "$holder" 2>/dev/null || echo 'an unknown job')"
+	else
+		echo "GPU: free"
+	fi
+	if command -v nvidia-smi >/dev/null; then
+		nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader 2>/dev/null
+		nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader 2>/dev/null
+	fi
+}
+
+label="" wait="" try=0
+while [ $# -gt 0 ]; do
+	case $1 in
+	--status) status; exit 0 ;;
+	--try) try=1; shift ;;
+	--label) label=${2:?--label needs a value}; shift 2 ;;
+	--wait) wait=${2:?--wait needs seconds}; shift 2 ;;
+	--) shift; break ;;
+	-h | --help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+	*) break ;;
+	esac
+done
+[ $# -gt 0 ] || { echo "usage: gpu-run [--label TEXT] [--wait SECONDS] [--try] CMD ARGS…  |  gpu-run --status" >&2; exit 2; }
+
+exec 9>>"$lock"
+if ! flock -n 9; then
+	if [ $try = 1 ]; then
+		echo "gpu-run: the GPU is taken by $(cat "$holder" 2>/dev/null || echo 'another job')" >&2
+		exit 75
+	fi
+	echo "gpu-run: waiting for the GPU, taken by $(cat "$holder" 2>/dev/null || echo 'another job')" >&2
+	flock ${wait:+-w "$wait"} 9 || { echo "gpu-run: gave up after ${wait}s" >&2; exit 75; }
+fi
+where=${AGENT_HUB_PROJECT_DIR:-${AGENT_HUB_CWD:-$PWD}}
+printf '%s · %s · %s · pid %s · since %s UTC\n' "${label:-$(basename "$1")}" "${AGENT_HUB_SELF:-${USER:-$(id -un)}}" "$where" $$ "$(date -u '+%F %T')" >"$holder"
+trap 'rm -f "$holder"' EXIT
+"$@"

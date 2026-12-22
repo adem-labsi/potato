@@ -100,6 +100,7 @@ Keep `ADMIN_PASSWORD` to letters, digits and `-_.+/=` (it's read by systemd's `E
 | podman volumes `agent-hub-opencode-*` | OpenCode data/config |
 | podman volume `agent-hub-manicode` | Freebuff login, settings and chat logs |
 | podman volume `agent-hub-agents` | shared agent skill links (`.agents/skills`, MCP config) |
+| podman volume `agent-hub-cache` | downloads shared by every project: pip/uv/npm packages, Whisper and other models, programs agents fetched, the GPU lock (safe to delete: it refills) |
 
 Back up with `podman volume export agent-hub-data > hub-data.tar` plus `~/agent-hub-data`.
 

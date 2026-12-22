@@ -2368,6 +2368,7 @@ fn preamble(g: &Inner, user: &str, a: &AgentConfig, role: Role, project: &Projec
         format!("- Other users' folders under {} are private: never read, list or change them.", cfg().users.display()),
         format!("- {user}'s {elsewhere} are off limits in this chat: don't read, list or change them."),
     ]);
+    v.extend(toolbox_lines());
     if role == Role::Lead {
         v.push(format!("Asking {user}: when you can't go on without a decision that is {user}'s to make, run `agent-hub ask \"<question>\" --option \"<choice>\" --option \"<choice>: <what it means>\"` (add --multi if several can apply; run it once per question; options are optional). It shows a form in the chat. Then end your turn right away: the answer arrives as the next message. Don't use a built-in question tool, and don't ask about things you can decide yourself."));
     }
@@ -2388,12 +2389,45 @@ fn preamble(g: &Inner, user: &str, a: &AgentConfig, role: Role, project: &Projec
     }
     if cfg().blender_mcp.is_some() {
         v.extend([String::new(), "Blender (MCP server named blender; shared by every agent): use its blender_run_python / blender_run_script / blender_render tools for 3D scenes, models, animation and rendering. Blender runs headless with --factory-startup; use absolute paths inside your allowed folders and the blender-learning skill's helpers when useful.".into()]);
+        if on_path("bl") {
+            v.push("Keep the shared MCP server for short jobs. Render shots and films with your own headless Blender instead: `bl script.py args…` (factory settings, thread cap), started with `job start` and wrapped in `gpu-run`; enable the GPU in every script, because --factory-startup forgets it.".into());
+        }
     }
     if cfg().browser_mcp.is_some() {
         v.extend([String::new(), "The user's own browsers (MCP server named browser): when the user wants something done in their browser, on a site they are signed in to, or a page only their browser can open, use browser_list, then browser_snapshot / browser_click / browser_type / browser_screenshot. Zen and Brave connect through the Agent Hub extension; if none is connected, tell the user to open the extension's popup and pair it. These are the user's real accounts: never buy, post, send, delete or change settings unless they asked for exactly that.".into()]);
     }
     v.extend(skills::preamble());
     v.join("\n")
+}
+
+/// What every sandbox has installed, and how agents share downloads, long jobs and the GPU. Only what this hub
+/// has: the image sets AGENT_HUB_TOOLBOX and AGENT_HUB_CACHE, a native hub may have neither.
+fn toolbox_lines() -> Vec<String> {
+    let mut v = Vec::new();
+    if var("AGENT_HUB_TOOLBOX").is_some() {
+        v.push("- Installed in every sandbox, so use them and don't download them again: python3 (3.13) with numpy, scipy, Pillow (shapes Arabic), OpenCV, soundfile, librosa, pyloudnorm, faster-whisper, python-docx, python-pptx, openpyxl, pypdf, fontTools, matplotlib and yt-dlp; uv; Node.js with puppeteer-core and headless Chromium ($CHROME_PATH); ffmpeg and ffprobe (NVENC on the GPU), ImageMagick, sox, poppler-utils, jq, ps. Arabic and display fonts are installed (fc-list). The toolbox skill lists everything.".to_string());
+    }
+    if let Some(c) = var("AGENT_HUB_CACHE") {
+        v.push(format!("- Downloads are shared by every project in {c}: pip, uv and npm packages, and Hugging Face models such as Whisper. Put extra Python packages in a project venv (`uv venv --system-site-packages`, then `uv pip install …`) and any other program you fetch in {c}/tools (its bin/ is on PATH), never in the project or the scratchpad."));
+    }
+    if on_path("job") {
+        v.push("- Anything that runs longer than a few minutes (renders, encodes, downloads): start it with `job start <name> -- <command>`. It keeps running after your turn and logs in the project: `job list`, `job log <name>`, `job wait <name>`, `job stop <name>`. Make long jobs restartable (skip outputs that already exist).".into());
+    }
+    if on_path("gpu-run") {
+        v.push("- The GPU is shared by every project and agent: run GPU-heavy work (renders, NVENC encodes of a whole film, CUDA) as `gpu-run <command>`, which lets one such job run at a time; `gpu-run --status` shows who has it. Never stop processes that aren't yours.".into());
+    }
+    if skills::names().iter().any(|n| n == "project-workflow") {
+        v.push("- Working method: load the project-workflow skill at the start of a project or session. Keep README.md, AGENTS.md and HANDOFF.md current, write the user's corrections down as dated rules, back up before you change working files, test before long runs, and check the result yourself before you say it is done.".into());
+    }
+    if !v.is_empty() {
+        v.splice(0..0, [String::new(), "Tools and working method:".into()]);
+    }
+    v
+}
+
+/// Whether a command is on this process's PATH (agents inherit it).
+fn on_path(cmd: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
 }
 
 fn live_services(g: &Inner) -> Vec<&'static crate::connectors_list::Connector> {

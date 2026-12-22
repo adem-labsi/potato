@@ -51,6 +51,7 @@ VOLUMES=(
 	-v "$NAME-opencode-config":/home/node/.config/opencode
 	-v "$NAME-manicode":/home/node/.config/manicode
 	-v "$NAME-agents":/home/node/.agents
+	-v "$NAME-cache":/cache
 	-v "$WORKSPACE":/workspace:Z
 	-v "$SHARED":/shared:Z
 	-v "$SCRATCHPAD":/scratchpad:Z
@@ -65,11 +66,11 @@ summary() {
 	echo "    First sign-in: admin / ${ADMIN_PASSWORD:-admin} (change it under your name → Account)"
 }
 
-# ---------------------------------------------------------------- ArtCraft apps, Blender, agent CLIs
+# ---------------------------------------------------------------- ArtCraft apps, Blender, agent CLIs, toolbox
 # A rebuild keeps the versions in the current image (scripts/keep-versions.sh); the first build fetches
-# the latest stable releases. UPDATE=1 (or UPDATE=artcraft,blender,cli) fetches the latest again.
+# the latest stable releases. UPDATE=1 (or UPDATE=artcraft,blender,cli,tools) fetches the latest again.
 # ARTCRAFT_OFFLINE=1 (older name) never updates the ArtCraft apps.
-[ "${ARTCRAFT_OFFLINE:-0}" = 1 ] && UPDATE=$(printf '%s' "${UPDATE:-}" | sed -E 's/(^|,)(1|all)(,|$)/\1blender,cli\3/; s/(^|,)artcraft(,|$)/\1/')
+[ "${ARTCRAFT_OFFLINE:-0}" = 1 ] && UPDATE=$(printf '%s' "${UPDATE:-}" | sed -E 's/(^|,)(1|all)(,|$)/\1blender,cli,tools\3/; s/(^|,)artcraft(,|$)/\1/')
 . scripts/keep-versions.sh
 
 case "$RUNTIME" in
@@ -82,8 +83,9 @@ podman)
 	# with nvidia-container-toolkit set up, Blender renders on the NVIDIA GPU
 	GPU=()
 	if nvidia-ctk cdi list 2>/dev/null | grep -qx 'nvidia.com/gpu=all'; then GPU=(--device nvidia.com/gpu=all); fi
-	# keep-id: files the container writes in the bind mounts belong to you on the host
-	podman run -d --name "$NAME" --userns=keep-id:uid=1000,gid=1000 "${GPU[@]}" \
+	# keep-id: files the container writes in the bind mounts belong to you on the host. --init: a tiny init as
+	# PID 1 reaps the jobs agents leave running in the background (job, setsid) when they end
+	podman run -d --name "$NAME" --init --userns=keep-id:uid=1000,gid=1000 "${GPU[@]}" \
 		-p "$BIND:$PORT:3000" "${ENV_ARGS[@]}" "${VOLUMES[@]}" --restart unless-stopped \
 		localhost/agent-hub:latest >/dev/null
 	summary
@@ -105,7 +107,7 @@ docker | nerdctl)
 		# rootful: run as your uid so the files agents write in the bind mounts belong to you
 		USER_ARGS=(--user "$(id -u):$(id -g)")
 	fi
-	"$RT" run -d --name "$NAME" "${USER_ARGS[@]}" \
+	"$RT" run -d --name "$NAME" --init "${USER_ARGS[@]}" \
 		-p "$BIND:$PORT:3000" "${ENV_ARGS[@]}" "${VOLUMES[@]}" --restart unless-stopped \
 		agent-hub:latest >/dev/null
 	summary
@@ -136,9 +138,15 @@ TXT
 	# the agents call agent-hub to talk to each other
 	for p in hubd agent-hub blender-mcp browser-mcp hub-fetch; do ln -sf "$(realpath "$BIN/$p")" "$DATA/bin/$p"; done
 
+	# downloads shared by every project (as /cache in the container); job and gpu-run come from toolbox/bin.
+	# The rest of the container's toolbox (Python packages, ffmpeg, Chromium…) is whatever this machine has.
+	CACHE=${AGENT_HUB_CACHE:-$DATA/cache}
+	mkdir -p "$CACHE/tools/bin" "$CACHE/locks"
 	export HOST="$BIND" PORT ORIGIN BODY_SIZE_LIMIT=4G DISABLE_AUTOUPDATER=1 \
 		DATA_DIR="$DATA" WORKSPACE_DIR="$WORKSPACE" SHARED_DIR="$SHARED" USERS_DIR="$USERS" SCRATCH_DIR="$SCRATCHPAD" \
-		SKILLS_DIR="${SKILLS_DIR:-$PWD/skills}" ARTCRAFT_DIR="$ART" PATH="$DATA/bin:$ART/bin:$PATH"
+		SKILLS_DIR="${SKILLS_DIR:-$PWD/skills}" ARTCRAFT_DIR="$ART" PATH="$DATA/bin:$ART/bin:$PWD/toolbox/bin:$PATH:$CACHE/tools/bin" \
+		AGENT_HUB_CACHE="$CACHE" PIP_CACHE_DIR="$CACHE/pip" UV_CACHE_DIR="$CACHE/uv" HF_HOME="$CACHE/huggingface" \
+		npm_config_cache="$CACHE/npm"
 
 	# ArtCraft apps (optional, x86_64 only): downloaded, verified and unpacked by hub-fetch.
 	# Installed ones are kept; UPDATE=1 (or UPDATE=artcraft) fetches the latest stable releases.

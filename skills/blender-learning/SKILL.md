@@ -16,7 +16,7 @@ This kit packages the learnings from a full Blender 5.3 headless learning projec
 - `notes/blendervitals.md` — reusable Blender Vitals scene/render audit workflow.
 - `notes/report.md` — the learning project report and ideas.
 - `scripts/` — exercise scripts (hard-surface, materials, lighting, GN meadow, bouncing ball, kinetic type, turntable, VSE showreel, tracking, quiz, `test_bx_promoted.py`).
-- `bin/bl` — `bl script.py [args]` runs a script in headless Blender with factory settings.
+- `bin/bl` — `bl script.py [args]` runs a script in headless Blender with factory settings and at most `BL_THREADS` CPU threads (default 4; `BL_THREADS=0` uses every core). It is on PATH as `bl`. For long renders start it with `job start` and wrap it in `gpu-run` (toolbox skill); restartable frame renders: film-pipeline's `render/render_frames.py`.
 - `bin/encode` — frames folder → H.264 MP4 + GIF with ffmpeg.
 - `references-original-CLAUDE.md` — the original workspace notes (mentions the author's Flatpak setup; paths here are adapted for the hub container).
 

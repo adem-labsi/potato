@@ -12,14 +12,29 @@ The server is written in Rust and runs in podman; you use it through a Qt deskto
 - **Projects:** each project is a private git sandbox in the user's folder (`users/<name>/projects/<slug>`)
   with files, branches, commits, diffs, pull, and a project-scoped file browser. Every project sandbox gets
   the **same single hub connection**: the `agent-hub` CLI and per-run token for the agent-to-agent relay,
-  the shared MCP servers and the shared skills. Create a new git repository or clone an existing repo.
+  the shared MCP servers and the shared skills. Create a new git repository or clone an existing repo. A new
+  repository starts with an `AGENTS.md` (and a `CLAUDE.md` that includes it) from the project-workflow
+  template, so every agent keeps the same notes from the first message.
 - **Shared MCP servers** (same for every agent, in every sandbox): **Blender** (headless `blender-mcp`
   with `blender_run_python`, `blender_run_script`, `blender_render`, `blender_version`), every installed
   **ArtCraft** app, and connected online services (OpenArt, Magnific). All 12 ArtCraft apps are enabled by
   default.
-- **Shared skills** (same for every agent and project sandbox): `tenex-collage-edit`,
-  `tenex-liquid-glass-edit`, `tenex-retro-desktop-edit`, `caveman`, `claude-motion-prompts` and
-  `blender-learning` (with `bx.py` helpers, notes and scripts).
+- **Shared skills** (same for every agent and project sandbox):
+  - `project-workflow`: how the best productions were run (notes every agent reads, brief checklist, the
+    user's corrections as dated rules, versions and backups, test before long runs, QA before "done", team
+    split), with templates and `brief_text.py` for docx/pptx/pdf/xlsx briefs.
+  - `film-pipeline`: tested scripts for video work: beat grid, voice-over alignment (Whisper), mix to -14 LUFS,
+    restartable GPU frame renders, HTML titles rendered in Chromium, NVENC encodes, frame and film QA.
+  - `arabic-text`: correct Arabic in titles, images and Blender (shaping, fonts, coverage checks).
+  - `toolbox`: what is installed and how to add more without downloading it twice.
+  - `tenex-collage-edit`, `tenex-liquid-glass-edit`, `tenex-retro-desktop-edit`, `caveman`,
+    `claude-motion-prompts` and `blender-learning` (with `bx.py` helpers, notes and scripts).
+- **Toolbox in every sandbox** (nothing to download per project): Python 3.13 with numpy, scipy, Pillow
+  (Arabic shaping), OpenCV, librosa, faster-whisper, document and font libraries, yt-dlp; uv; Node.js with
+  puppeteer-core and Chromium; ffmpeg/ffprobe with NVENC, ImageMagick, sox, poppler; Arabic and display
+  fonts (`fonts/`). Downloads agents still need (pip/uv/npm packages, Whisper and other models, extra
+  programs) go to a cache volume shared by every project (`/cache`). `job` runs long commands detached with a
+  log and exit code; `gpu-run` lets one heavy GPU job run at a time across all projects.
 - **Order and failover:** the agent order sets priority (Master, 2nd, …). A message goes to the first agent
   that is enabled, connected and not rate-limited. If that agent hits a limit, the message moves to the next one.
 - **Team mode** (on by default, admin switch in the Agents panel): every message is led by the first
@@ -70,9 +85,10 @@ enter its address in the server field of the sign-in screen, or start the app wi
 any of them it offers to run **natively**, built with Cargo (needs the Rust toolchain). In that case the agents run directly on
 your machine with no sandbox, so it asks first (`ALLOW_NATIVE=1` skips the question). The first build
 fetches the latest stable ArtCraft releases and latest stable Blender. A native run can skip them with
-`ARTCRAFT=0` / `BLENDER=0`. A rebuild keeps the ArtCraft apps, Blender and agent CLIs it already has (no
-downloads; `scripts/keep-versions.sh`); `UPDATE=1` fetches the latest of all three, `UPDATE=artcraft,blender,cli`
-only some. Force a runtime with
+`ARTCRAFT=0` / `BLENDER=0`. A rebuild keeps the ArtCraft apps, Blender, agent CLIs and the agents' toolbox it
+already has (no downloads; `scripts/keep-versions.sh`); `UPDATE=1` fetches the latest of all four,
+`UPDATE=artcraft,blender,cli,tools` only some. Changing `toolbox/requirements.txt` or `toolbox/npm.txt` fetches the
+toolbox again on the next build. Force a runtime with
 `RUNTIME=podman|docker|nerdctl|native ./run.sh`.
 
 | Runtime | How files you share with the container stay yours |
@@ -100,7 +116,8 @@ override the file:
 | `./workspace` | `/workspace` | fallback working directory |
 
 State, accounts, chats, OAuth tokens and CLI logins live in podman volumes (`agent-hub-*`, including
-`agent-hub-manicode` for Freebuff and `agent-hub-agents` for shared skill links). Project sandboxes live
+`agent-hub-manicode` for Freebuff, `agent-hub-agents` for shared skill links and `agent-hub-cache` for the
+downloads every project shares: packages, models, programs, the GPU lock). Project sandboxes live
 under `users/<name>/projects/<slug>` and are ordinary git repositories.
 
 ## Deploy on Ubuntu
@@ -120,7 +137,8 @@ service and optional Caddy HTTPS.
     cargo build --release -p hubd -p hub-tools
 
 The server and the app talk over the HTTP API described in [crates/API.md](crates/API.md). The shared agent
-skills live in `skills/` and are linked into every agent and sandbox by the hub.
+skills live in `skills/` and are linked into every agent and sandbox by the hub. The agents' toolbox is
+`toolbox/` (Python and npm package lists, `fetch.sh`, the `job` and `gpu-run` commands) and `fonts/`.
 
 ## Security notes
 

@@ -8,6 +8,8 @@
 !artcraft/releases.txt
 !scripts/apt-install.sh
 !skills
+!fonts
+!toolbox
 
 **/*.part-*
 **/__pycache__

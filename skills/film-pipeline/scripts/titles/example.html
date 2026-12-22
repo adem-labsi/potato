@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- Example title for render.js: Arabic main line (right to left, words revealed from the right), a small
+     English line, a sweep of light, then an exit. Copy it, change the text, timings and look.
+     Contract: window.META (frame count, ranges with motion), window.setTime(frame), window.ready.
+     Render:  node render.js example.html out/t_example --samples 8
+     Check:   node safe.js example.html -->
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; background: transparent; overflow: hidden; }
+  /* installed in the image (fc-list): Alexandria, Tajawal, Reem Kufi, Lalezar, Amiri, Noto … and Montserrat */
+  #stage { position: absolute; right: 230px; bottom: 210px; text-align: right; color: #fff;
+           text-shadow: 0 6px 30px rgba(0, 0, 0, .55); }
+  .ar { font: 800 112px/1.25 'Alexandria', 'Noto Sans Arabic', sans-serif; unicode-bidi: isolate; white-space: nowrap; }
+  .ar .w { display: inline-block; will-change: transform, opacity; }   /* never split Arabic below the word */
+  .ar .gold { color: #f2d06b; }
+  .en { font: 500 34px/1.4 'Montserrat', sans-serif; letter-spacing: .04em; opacity: .75; direction: ltr;
+        unicode-bidi: isolate; margin-top: 14px; }
+  .rule { height: 4px; background: #2fa047; transform-origin: right center; margin-top: 18px; width: 520px; margin-left: auto; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="ar"><span class="w">إبداع.</span> <span class="w">ابتكار.</span> <span class="w gold">تميّز.</span></div>
+  <div class="rule"></div>
+  <div class="en">Creativity. Innovation. Excellence.</div>
+</div>
+<script>
+  const FRAMES = 96;                      // 4 s at 24 fps
+  window.META = { frames: FRAMES, moving: [[0, 34], [44, 62], [86, 96]], hold: [40, 70, 84] };
+  const ease = t => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(1 - t, 3));
+  const k = (f, a, b) => ease((f - a) / (b - a));
+  const words = [...document.querySelectorAll('.ar .w')];   // DOM order = reading order (right to left)
+  const rule = document.querySelector('.rule'), en = document.querySelector('.en');
+  const stage = document.getElementById('stage');
+  window.setTime = f => {
+    const s = k(f, 44, 62);                                    // light sweep, right to left, as a brightness
+    words.forEach((w, i) => {                                  // pulse on each word (a blended layer would show
+      const p = k(f, 4 + i * 6, 18 + i * 6);                   // as a grey box on a transparent overlay)
+      w.style.opacity = p;                                     // right-most word first, each slides leftwards
+      w.style.transform = `translateX(${(1 - p) * 60}px)`;
+      const d = s * (words.length + 1) - (i + 0.5);
+      w.style.filter = s > 0 && s < 1 ? `brightness(${1 + 0.7 * Math.exp(-d * d * 2)})` : 'none';
+    });
+    rule.style.transform = `scaleX(${k(f, 14, 30)})`;
+    en.style.opacity = 0.75 * k(f, 18, 32);
+    en.style.transform = `translateY(${(1 - k(f, 18, 32)) * 16}px)`;
+    const out = k(f, 86, 96);                                  // exit
+    stage.style.opacity = 1 - out;
+    stage.style.transform = `translateY(${-out * 30}px)`;
+  };
+  window.ready = document.fonts.ready.then(() => window.setTime(0));
+</script>
+</body>
+</html>

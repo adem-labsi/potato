@@ -3,7 +3,7 @@
 # when it doesn't exist yet. Safe to run again.
 #   ./desktop/install.sh                (first install, or after changing crates/app)
 #   RECREATE=1 ./desktop/install.sh     (also rebuild the hub and restart it; accounts, chats and files are kept)
-#   RECREATE=1 UPDATE=1 ./desktop/install.sh   (… and fetch the latest ArtCraft apps, Blender and agent CLIs;
+#   RECREATE=1 UPDATE=1 ./desktop/install.sh   (… and fetch the latest ArtCraft apps, Blender, agent CLIs and toolbox;
 #                                        without UPDATE a rebuild keeps the versions it has: scripts/keep-versions.sh)
 # Needs podman, Rust and the Qt 6 development files (Fedora: qt6-qtdeclarative-devel qt6-qtsvg qt6-qtwebengine).
 set -euo pipefail
@@ -29,7 +29,7 @@ if ! podman container exists "$NAME"; then
 	GPU=()
 	if nvidia-ctk cdi list 2>/dev/null | grep -qx 'nvidia.com/gpu=all'; then GPU=(--device nvidia.com/gpu=all); fi
 	# same settings as run.sh; only reachable from this computer
-	podman create --name "$NAME" --userns=keep-id:uid=1000,gid=1000 "${GPU[@]}" \
+	podman create --name "$NAME" --init --userns=keep-id:uid=1000,gid=1000 "${GPU[@]}" \
 		-p "127.0.0.1:$PORT:3000" -e ORIGIN="http://localhost:$PORT" \
 		-v "$NAME-data":/data \
 		-v "$NAME-claude":/home/node/.claude \
@@ -37,6 +37,7 @@ if ! podman container exists "$NAME"; then
 		-v "$NAME-opencode-config":/home/node/.config/opencode \
 		-v "$NAME-manicode":/home/node/.config/manicode \
 		-v "$NAME-agents":/home/node/.agents \
+		-v "$NAME-cache":/cache \
 		-v "$ROOT/workspace":/workspace:Z -v "$ROOT/shared":/shared:Z \
 		-v "$ROOT/scratchpad":/scratchpad:Z -v "$ROOT/users":/users:Z \
 		"$IMAGE" >/dev/null

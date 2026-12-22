@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# job: long commands that keep running after the agent's turn ends, with a log and an exit code anyone can read.
+#
+#   job start NAME [--] CMD ARGS…   start CMD detached; output goes to NAME.log
+#   job list                        this project's jobs: running or finished (exit code), and the last log line
+#   job log NAME [LINES]            the end of NAME's log (default 30 lines)
+#   job wait NAME [SECONDS]         wait until NAME ends (or SECONDS pass); exits with its code
+#   job stop NAME                   stop NAME and everything it started (its process group)
+#
+# Jobs live in <project>/.agent-hub/jobs (not committed), so every agent of the project sees the same jobs; the
+# project is $AGENT_HUB_PROJECT_DIR, else the nearest folder up from here with an .agent-hub, else the git root.
+# Make long jobs restartable (skip outputs that exist) so a stopped job can simply be started again.
+# For GPU-heavy work, start it as: job start NAME gpu-run CMD…
+set -uo pipefail
+root() {
+	[ -n "${AGENT_HUB_PROJECT_DIR:-}" ] && { echo "$AGENT_HUB_PROJECT_DIR"; return; }
+	local d=$PWD
+	while [ "$d" != / ]; do
+		[ -d "$d/.agent-hub" ] && { echo "$d"; return; }
+		d=$(dirname "$d")
+	done
+	git rev-parse --show-toplevel 2>/dev/null || echo "${AGENT_HUB_CWD:-$PWD}"
+}
+J=$(root)/.agent-hub/jobs
+die() { echo "job: $*" >&2; exit 1; }
+pid() { cat "$J/$1.pid" 2>/dev/null; }
+running() { local p; p=$(pid "$1") && [ -n "$p" ] && [ ! -e "$J/$1.exit" ] && kill -0 "$p" 2>/dev/null; }
+state() {
+	if running "$1"; then echo "running (pid $(pid "$1"))"
+	elif [ -e "$J/$1.exit" ]; then echo "exit $(cat "$J/$1.exit")"
+	else echo "ended without an exit code (killed?)"; fi
+}
+named() { [[ ${1:-} =~ ^[A-Za-z0-9._-]+$ ]] || die "give a job name (letters, digits, . _ -)"; }
+
+cmd=${1:-list}
+[ $# -gt 0 ] && shift
+case $cmd in
+start)
+	named "${1:-}"; name=$1; shift
+	[ "${1:-}" = -- ] && shift
+	[ $# -gt 0 ] || die "usage: job start NAME [--] CMD ARGS…"
+	mkdir -p "$J"
+	running "$name" && die "$name is still running (job stop $name, or pick another name)"
+	rm -f "$J/$name.exit" "$J/$name.pid"
+	printf '== %s UTC  %s\n== in %s\n' "$(date -u '+%F %T')" "$*" "$PWD" >"$J/$name.log"
+	# setsid: its own session and process group, so it outlives the agent's command and stops as a whole
+	setsid bash -c 'echo $$ >"$0.pid"; "$@"; c=$?; echo $c >"$0.exit"; printf "== exit %s at %s UTC\n" $c "$(date -u "+%F %T")"; exit $c' \
+		"$J/$name" "$@" >>"$J/$name.log" 2>&1 </dev/null &
+	for _ in $(seq 50); do [ -s "$J/$name.pid" ] && break; sleep 0.1; done
+	echo "started $name (pid $(pid "$name")); log: $J/$name.log"
+	echo "check it with: job list · job log $name · job wait $name · job stop $name"
+	;;
+list)
+	shopt -s nullglob
+	logs=("$J"/*.log)
+	[ ${#logs[@]} -gt 0 ] || { echo "no jobs in $J"; exit 0; }
+	for l in "${logs[@]}"; do
+		n=$(basename "$l" .log)
+		printf '%-24s %-34s %s\n' "$n" "$(state "$n")" "$(tail -n 1 "$l" | tr -d '\r' | cut -c1-120)"
+	done
+	;;
+log)
+	named "${1:-}"
+	[ -e "$J/$1.log" ] || die "no job named $1"
+	tail -n "${2:-30}" "$J/$1.log"
+	;;
+wait)
+	named "${1:-}"
+	[ -e "$J/$1.log" ] || die "no job named $1"
+	end=$(( $(date +%s) + ${2:-31536000} ))
+	while running "$1"; do
+		[ "$(date +%s)" -ge "$end" ] && { echo "$1: still running after ${2}s"; exit 124; }
+		sleep 2
+	done
+	echo "$1: $(state "$1")"
+	exit "$(cat "$J/$1.exit" 2>/dev/null || echo 1)"
+	;;
+stop)
+	named "${1:-}"
+	running "$1" || { echo "$1 is not running ($(state "$1"))"; exit 0; }
+	p=$(pid "$1")
+	kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p"
+	for _ in $(seq 50); do running "$1" || break; sleep 0.2; done
+	running "$1" && { kill -KILL -- "-$p" 2>/dev/null; sleep 0.5; }
+	# 143 = ended by SIGTERM, as a shell reports it
+	[ -e "$J/$1.exit" ] || echo 143 >"$J/$1.exit"
+	echo "stopped $1"
+	;;
+-h | --help | help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;
+*) die "unknown command $cmd (start, list, log, wait, stop)" ;;
+esac

@@ -1,0 +1,27 @@
+# Python packages every project gets, installed into the image's Python 3.13 (/opt/toolbox/py).
+# A rebuild keeps the installed versions; changing this file (or npm.txt) makes the next build fetch the
+# toolbox again, and UPDATE=tools fetches the latest versions (scripts/keep-versions.sh).
+#
+# images, video frames, plots
+numpy
+scipy
+pillow
+opencv-python-headless
+imageio
+matplotlib
+# audio: reading/writing, beat and tempo analysis, loudness (LUFS)
+soundfile
+librosa
+pyloudnorm
+# speech to text and voice-over alignment (models are cached in $HF_HOME, shared by every project)
+faster-whisper
+# documents clients send
+python-docx
+python-pptx
+openpyxl
+pypdf
+# fonts (glyph coverage, subsetting), web, archive footage
+fonttools
+requests
+websocket-client
+yt-dlp[default]

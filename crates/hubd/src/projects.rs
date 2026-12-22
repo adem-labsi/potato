@@ -305,9 +305,23 @@ async fn fill(user: &str, dir: &Path, parent: &Path, name: &str, description: &s
     git(dir, &["symbolic-ref", "HEAD", "refs/heads/main"]).await;
     ensure_identity(user, dir).await;
     fs::write(dir.join("README.md"), format!("# {name}\n\n{description}\n")).map_err(|e| e.to_string())?;
-    git(dir, &["add", "README.md"]).await;
+    let mut add = vec!["add", "README.md"];
+    add.extend(seed_notes(dir, name, description));
+    git(dir, &add).await;
     git(dir, &["commit", "-m", "Initial commit"]).await;
     Ok(())
+}
+
+/// A new project starts with the notes every agent reads first: AGENTS.md from the project-workflow skill's
+/// template (rules, state, lessons) and a CLAUDE.md that includes it. Returns the files written.
+fn seed_notes(dir: &Path, name: &str, description: &str) -> Vec<&'static str> {
+    let Ok(t) = fs::read_to_string(cfg().skills.join("project-workflow/templates/AGENTS.md")) else { return vec![] };
+    let description = if description.is_empty() { "What the project is, for whom, the deliverables and the deadline: fill this in from the brief." } else { description };
+    let agents = t.replace("{{name}}", name).replace("{{description}}", description);
+    if fs::write(dir.join("AGENTS.md"), agents).is_err() || fs::write(dir.join("CLAUDE.md"), "@AGENTS.md\n").is_err() {
+        return vec![];
+    }
+    vec!["AGENTS.md", "CLAUDE.md"]
 }
 
 fn edit(user: &str, id: &str, f: impl FnOnce(&mut Project)) -> Res<Project> {
