@@ -112,10 +112,11 @@ build_image() {
 	mkdir -p "$CACHE"
 	local refresh
 	refresh=$(date +%s)
+	local fresh=(--build-arg "REFRESH_ARTCRAFT=$refresh" --build-arg "REFRESH_BLENDER=$refresh" --build-arg "REFRESH_AGENTCLI=$refresh")
 	if [ "$RUNTIME" = podman ]; then
-		podman build --build-arg "REFRESH=$refresh" -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
+		podman build "${fresh[@]}" -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
 	else
-		docker build --build-arg "REFRESH=$refresh" -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
+		docker build "${fresh[@]}" -t "$IMAGE" -f "$APP_DIR/Containerfile" "$APP_DIR"
 	fi
 }
 

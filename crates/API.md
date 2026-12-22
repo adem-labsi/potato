@@ -24,9 +24,14 @@ Errors: non-2xx with `{"error": "..."}`. Signed-out requests get 401. State type
 | `POST /api/users` (admin) `{op:"create"\|"password"\|"role"\|"delete",username,password?,role?}` | `{ok:"message"}` |
 | `GET /api/connectors/start?id=`, `/api/connectors/callback` | unchanged (admin) |
 | `GET /artcraft/<app>/<path>`, `/artcraft-icon/<app>` | unchanged |
+| `POST /api/browser/pair` `{username,password}` | no session; any origin (the extension): `{ok,user,key}`. 401 + 800 ms delay when wrong. The key lasts until the password changes |
+| `GET /api/browser/connect?key=…&name=zen` | WebSocket for the extension. Hub → browser `{id,method,params}`, browser → hub `{id,result}` or `{id,error}`; anything without `id` is ignored |
+| `POST /api/browser/call` `{browser?,method,params?,timeoutSec?}` | agents (`x-agent-hub-token`) or the signed-in user, for their own browsers: `{browser,result}`; 502 `{error}` when no browser is connected or it fails. `method: "browsers"` lists them |
 
 Programs in the image: `hubd`, `agent-hub` (agents' CLI), `blender-mcp` (stdio MCP server; hubd writes its
-path into MCP configs, found with `BLENDER_MCP_BIN`, then next to hubd, then on PATH), `hub-fetch artcraft|blender`.
+path into MCP configs, found with `BLENDER_MCP_BIN`, then next to hubd, then on PATH), `hub-fetch artcraft|blender`, `browser-mcp` (stdio MCP server for the user's own browsers through
+`browser-extension/`; found with `BROWSER_MCP_BIN`, then next to hubd, then on PATH; it uses the run's
+`AGENT_HUB_URL` / `AGENT_HUB_TOKEN`).
 
 ## Chat actions (`POST /api/action`)
 

@@ -1,5 +1,6 @@
 //! The HTTP API (see crates/API.md).
 use crate::artcraft;
+use crate::browser;
 use crate::auth::{self, INTERNAL_ACTIONS};
 use crate::config::{cfg, resolve};
 use crate::connectors;
@@ -78,6 +79,9 @@ pub fn router() -> Router {
         .route("/api/connectors/callback", get(connector_callback))
         .route("/artcraft/{*rest}", get(web_app))
         .route("/artcraft-icon/{app}", get(app_icon))
+        .route("/api/browser/pair", post(browser_pair))
+        .route("/api/browser/connect", get(browser_connect))
+        .route("/api/browser/call", post(browser_call))
         .fallback(|| async { Fail(StatusCode::NOT_FOUND, "Not found".into()) })
         .method_not_allowed_fallback(|| async { Fail(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed".into()) })
         .layer(middleware::from_fn(guard))
@@ -167,14 +171,16 @@ async fn guard(mut req: Request, next: Next) -> Response {
 fn check(req: &Request) -> Result<Who, Fail> {
     let path = req.uri().path();
     let safe = matches!(*req.method(), Method::GET | Method::HEAD);
-    if !safe && foreign(req.headers()) {
+    // pairing sends a password, not the cookie: the extension's own origin may do it
+    if !safe && path != "/api/browser/pair" && foreign(req.headers()) {
         return fail(StatusCode::FORBIDDEN, "Cross-site requests are forbidden");
     }
     let user = cookie_user(req.headers());
     // a running agent calling back with its per-run token (agent-to-agent messaging only)
     let run = Some(head(req.headers(), "x-agent-hub-token")).filter(|t| !t.is_empty()).and_then(|t| hub().run_context(t));
-    let public = ["/api/health", "/api/login", "/api/logout", "/api/enter"].contains(&path);
-    let agent = run.is_some() && path == "/api/action";
+    // the browser routes check the extension's key themselves
+    let public = ["/api/health", "/api/login", "/api/logout", "/api/enter", "/api/browser/pair", "/api/browser/connect"].contains(&path);
+    let agent = run.is_some() && ["/api/action", "/api/browser/call"].contains(&path);
     if user.is_none() && !public && !agent {
         return fail(StatusCode::UNAUTHORIZED, "Sign in first");
     }
@@ -243,6 +249,44 @@ async fn own_password(Extension(who): Extension<Who>, req: Request) -> Reply {
     // other sessions end; keep this one signed in
     let r = Json(json!({ "ok": "Password changed. Your other sessions were signed out." })).into_response();
     Ok(with_cookie(r, &auth::set_cookie(&me)))
+}
+
+// ---------------------------------------------------------------- the user's own browsers (crate::browser)
+/// The extension signs in once with the user's password and keeps the key it gets.
+async fn browser_pair(req: Request) -> Reply {
+    let b = body_json(req).await?;
+    let (name, pw) = (js_str(&b["username"]), js_str(&b["password"]));
+    let Some(u) = blocking(move || users::authenticate(&name, &pw)).await? else {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        return fail(StatusCode::UNAUTHORIZED, "Wrong username or password.");
+    };
+    ok(json!({ "ok": true, "user": u.username, "key": auth::browser_token(&u.username) }))
+}
+async fn browser_connect(ws: axum::extract::ws::WebSocketUpgrade, uri: Uri, h: HeaderMap) -> Reply {
+    let q = query(&uri);
+    let Some(user) = auth::browser_user(arg(&q, "key")) else {
+        return fail(StatusCode::UNAUTHORIZED, "Pair the browser again: its key is no longer valid.");
+    };
+    let (name, agent) = (arg(&q, "name").to_string(), head(&h, header::USER_AGENT).to_string());
+    Ok(ws.max_message_size(64 << 20).on_upgrade(move |s| browser::serve(s, user, name, agent)))
+}
+/// `{browser?, method, params?, timeoutSec?}` from an agent (its run token) or the signed-in user.
+async fn browser_call(Extension(who): Extension<Who>, req: Request) -> Reply {
+    let user = match (&who.run, &who.user) {
+        (Some(r), _) => r.user().to_string(),
+        (None, Some(u)) => u.username.clone(),
+        _ => return fail(StatusCode::UNAUTHORIZED, "Sign in first"),
+    };
+    let b = body_json(req).await?;
+    let method = js_str(&b["method"]);
+    if method.is_empty() {
+        return fail(StatusCode::BAD_REQUEST, "method is missing");
+    }
+    let params = b.get("params").cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
+    match browser::call(&user, &js_str(&b["browser"]), &method, params, b["timeoutSec"].as_u64()).await {
+        Ok(v) => ok(v),
+        Err(e) => fail(StatusCode::BAD_GATEWAY, e),
+    }
 }
 
 // ---------------------------------------------------------------- state and live updates

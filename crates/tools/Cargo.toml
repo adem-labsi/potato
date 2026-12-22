@@ -17,6 +17,10 @@ name = "blender-mcp"
 path = "src/bin/blender-mcp.rs"
 
 [[bin]]
+name = "browser-mcp"
+path = "src/bin/browser-mcp.rs"
+
+[[bin]]
 name = "hub-fetch"
 path = "src/bin/hub-fetch.rs"
 

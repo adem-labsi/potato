@@ -37,14 +37,17 @@ The server is written in Rust and runs in podman; you use it through a Qt deskto
   - Files the agents create appear in the chat with view, download and open-in-app links.
 - **Agent ↔ agent:** agents run `agent-hub send <id> "msg"` / `agent-hub list` to work together. A
   per-run token limits this to the user they work for.
-- **ArtCraft apps & Blender** (latest stable releases, resolved on every build/update and
-  checksum-verified; only downloaded assets are cached, version resolution is never skipped):
+- **ArtCraft apps & Blender** (latest stable releases, checksum-verified; fetched by the first build and
+  by `UPDATE=1`, kept as they are by every other rebuild):
   - Agents use each app's headless MCP server, limited to the user's folder (plus `/shared` for apps
     that allow two roots).
   - People open the WebAssembly builds under **Apps**. Word, Grid, Deck, Pdf, Film and Fig open from
     and save to the hub's folders.
   - Blender is resolved from `https://download.blender.org/release/` (latest stable Linux x64 release,
     SHA-256 verified) and served to all agents through the shared Blender MCP server.
+- **Your own browsers:** agents can use Zen, Brave or any Firefox/Chromium browser you have open (tabs,
+  reading pages, clicking, typing, screenshots) through the shared `browser` MCP server. No debug port
+  or socat: install `browser-extension/` and pair it with your hub account (see its README).
 - **Online services:** OpenArt and Magnific remote MCP servers. An admin connects them with OAuth; the hub
   registers itself as the client and refreshes tokens.
 
@@ -65,9 +68,11 @@ enter its address in the server field of the sign-in screen, or start the app wi
 
 `run.sh` uses the first runtime it finds that works: **podman**, then **docker**, then **nerdctl**. Without
 any of them it offers to run **natively**, built with Cargo (needs the Rust toolchain). In that case the agents run directly on
-your machine with no sandbox, so it asks first (`ALLOW_NATIVE=1` skips the question). Every build/update
-resolves the latest stable ArtCraft releases and latest stable Blender. A native run can skip them with
-`ARTCRAFT=0` / `BLENDER=0`, and `ARTCRAFT_OFFLINE=1` uses the locally cached ArtCraft binaries. Force a runtime with
+your machine with no sandbox, so it asks first (`ALLOW_NATIVE=1` skips the question). The first build
+fetches the latest stable ArtCraft releases and latest stable Blender. A native run can skip them with
+`ARTCRAFT=0` / `BLENDER=0`. A rebuild keeps the ArtCraft apps, Blender and agent CLIs it already has (no
+downloads; `scripts/keep-versions.sh`); `UPDATE=1` fetches the latest of all three, `UPDATE=artcraft,blender,cli`
+only some. Force a runtime with
 `RUNTIME=podman|docker|nerdctl|native ./run.sh`.
 
 | Runtime | How files you share with the container stay yours |

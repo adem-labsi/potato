@@ -3,6 +3,8 @@
 # when it doesn't exist yet. Safe to run again.
 #   ./desktop/install.sh                (first install, or after changing crates/app)
 #   RECREATE=1 ./desktop/install.sh     (also rebuild the hub and restart it; accounts, chats and files are kept)
+#   RECREATE=1 UPDATE=1 ./desktop/install.sh   (… and fetch the latest ArtCraft apps, Blender and agent CLIs;
+#                                        without UPDATE a rebuild keeps the versions it has: scripts/keep-versions.sh)
 # Needs podman, Rust and the Qt 6 development files (Fedora: qt6-qtdeclarative-devel qt6-qtsvg qt6-qtwebengine).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,7 +17,10 @@ cargo build --release --locked -p agent-hub-app
 install -Dm 755 "$CARGO_TARGET_DIR/release/agent-hub-app" "$HOME/.local/bin/agent-hub-app"
 
 if [ "${RECREATE:-0}" = 1 ] || ! podman image exists "$IMAGE"; then
-	podman build -t "$IMAGE" -f Containerfile .
+	. scripts/keep-versions.sh
+	keep_versions podman "$IMAGE"
+	podman build "${KEEP_ARGS[@]}" -t "$IMAGE" -f Containerfile .
+	keep_versions_done
 fi
 [ "${RECREATE:-0}" = 1 ] && podman rm -f "$NAME" >/dev/null 2>&1 || true
 if ! podman container exists "$NAME"; then

@@ -12,6 +12,8 @@ pub struct Config {
     pub artcraft: PathBuf,
     pub skills: PathBuf,
     pub blender_mcp: Option<PathBuf>,
+    /// the user's own browsers through the Agent Hub extension (crate::browser)
+    pub browser_mcp: Option<PathBuf>,
     pub host: String,
     pub port: u16,
     pub origin: Option<String>,
@@ -54,13 +56,14 @@ fn size(s: &str) -> Option<u64> {
     n.parse::<u64>().ok().map(|n| n * mul)
 }
 
-fn find_blender_mcp() -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("blender-mcp")));
-    var("BLENDER_MCP_BIN")
+/// A program that ships with the hub: `$<env>`, then next to hubd, then on PATH.
+fn find_bin(name: &str, env: &str) -> Option<PathBuf> {
+    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(name)));
+    var(env)
         .map(PathBuf::from)
         .into_iter()
         .chain(beside)
-        .chain(std::env::split_paths(&var("PATH").unwrap_or_default()).map(|d| d.join("blender-mcp")))
+        .chain(std::env::split_paths(&var("PATH").unwrap_or_default()).map(|d| d.join(name)))
         .find(|p| p.is_file())
 }
 
@@ -83,7 +86,8 @@ pub fn cfg() -> &'static Config {
             workspace: path("WORKSPACE_DIR", cwd.clone()),
             artcraft: path("ARTCRAFT_DIR", "/opt/artcraft".into()),
             skills: resolve(&cwd, skills),
-            blender_mcp: find_blender_mcp(),
+            blender_mcp: find_bin("blender-mcp", "BLENDER_MCP_BIN"),
+            browser_mcp: find_bin("browser-mcp", "BROWSER_MCP_BIN"),
             host: var("HOST").unwrap_or_else(|| "0.0.0.0".into()),
             port: num("PORT", 3000.0) as u16,
             origin: var("ORIGIN").map(|o| o.trim_end_matches('/').to_string()),

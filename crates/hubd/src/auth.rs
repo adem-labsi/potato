@@ -60,6 +60,16 @@ pub fn clear_cookie() -> String {
     format!("{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax{}", if cfg().secure() { "; Secure" } else { "" })
 }
 
+/// A paired browser's key: `user.signature`. It has no expiry; changing the password ends it, like sessions.
+pub fn browser_token(username: &str) -> String {
+    format!("{username}.{}", sign_with(&KEY, &format!("browser.{username}.{}", users::session_version(username))))
+}
+pub fn browser_user(t: &str) -> Option<String> {
+    let (user, mac) = t.rsplit_once('.')?;
+    let want = sign_with(&KEY, &format!("browser.{user}.{}", users::session_version(user)));
+    (ct_eq(mac.as_bytes(), want.as_bytes()) && users::get(user).is_some()).then(|| user.to_string())
+}
+
 const TICKET_MS: i64 = 60_000;
 /// ticket → (user, their session version, created)
 static TICKETS: LazyLock<Mutex<HashMap<String, (String, i64, i64)>>> = LazyLock::new(Default::default);

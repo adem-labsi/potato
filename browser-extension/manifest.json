@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Agent Hub Browser Link",
+  "version": "0.1.2",
+  "description": "Lets your Agent Hub agents use this browser (tabs, reading pages, clicking, typing, screenshots) without a debug port.",
+  "background": {
+    "service_worker": "background.js",
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "action": {
+    "default_title": "Agent Hub",
+    "default_popup": "popup.html"
+  },
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage",
+    "alarms",
+    "debugger"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "browser-link@agent-hub.local",
+      "strict_min_version": "128.0"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}

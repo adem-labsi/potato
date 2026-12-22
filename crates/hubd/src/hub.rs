@@ -90,6 +90,13 @@ pub struct RunContext {
     reply: String,
 }
 
+impl RunContext {
+    /// the user the run works for
+    pub fn user(&self) -> &str {
+        &self.user
+    }
+}
+
 struct Running {
     act: Activity,
     /// ids of the steps in progress, oldest first
@@ -2381,6 +2388,9 @@ fn preamble(g: &Inner, user: &str, a: &AgentConfig, role: Role, project: &Projec
     }
     if cfg().blender_mcp.is_some() {
         v.extend([String::new(), "Blender (MCP server named blender; shared by every agent): use its blender_run_python / blender_run_script / blender_render tools for 3D scenes, models, animation and rendering. Blender runs headless with --factory-startup; use absolute paths inside your allowed folders and the blender-learning skill's helpers when useful.".into()]);
+    }
+    if cfg().browser_mcp.is_some() {
+        v.extend([String::new(), "The user's own browsers (MCP server named browser): when the user wants something done in their browser, on a site they are signed in to, or a page only their browser can open, use browser_list, then browser_snapshot / browser_click / browser_type / browser_screenshot. Zen and Brave connect through the Agent Hub extension; if none is connected, tell the user to open the extension's popup and pair it. These are the user's real accounts: never buy, post, send, delete or change settings unless they asked for exactly that.".into()]);
     }
     v.extend(skills::preamble());
     v.join("\n")

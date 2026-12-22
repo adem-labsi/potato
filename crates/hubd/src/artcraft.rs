@@ -178,6 +178,16 @@ pub fn mcp_config_for(key: &str, kind: &str, ids: &[String], cwd: &Path, remote:
         };
         servers.insert("blender".into(), v);
     }
+    if let Some(b) = cfg().browser_mcp.as_deref() {
+        // it finds the hub through the run's AGENT_HUB_URL / AGENT_HUB_TOKEN, which it inherits
+        let env = json!({ "AGENT_HUB_CWD": dir_s });
+        let v = if opencode {
+            json!({ "type": "local", "command": [path(b)], "environment": env, "enabled": true })
+        } else {
+            json!({ "type": "stdio", "command": path(b), "args": [], "env": env })
+        };
+        servers.insert("browser".into(), v);
+    }
     for r in remote {
         let v = match kind {
             "opencode" => json!({ "type": "remote", "url": r.url, "headers": auth(r), "oauth": false, "enabled": true }),

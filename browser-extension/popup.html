@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px system-ui, sans-serif; width: 300px; margin: 0; padding: 14px; color: #1d1d1f; background: #fff; }
+  @media (prefers-color-scheme: dark) { body { color: #eee; background: #1e1e20; } input { background: #2a2a2d; color: #eee; border-color: #444; } }
+  h1 { font-size: 14px; margin: 0 0 10px; }
+  label { display: block; margin: 8px 0 3px; font-size: 12px; opacity: .75; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font: inherit; }
+  button { margin-top: 12px; padding: 6px 12px; border: 0; border-radius: 6px; background: #d97757; color: #fff; font: inherit; cursor: pointer; }
+  button.ghost { background: transparent; color: inherit; border: 1px solid #8884; }
+  #status { padding: 8px 10px; border-radius: 6px; background: #8881; margin-bottom: 6px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #999; }
+  .connected .dot { background: #2fa84f; } .offline .dot { background: #d9534f; } .connecting .dot { background: #e0a020; }
+  #msg { margin-top: 8px; font-size: 12px; } .hidden { display: none; }
+</style>
+</head>
+<body>
+  <h1>Agent Hub</h1>
+  <div id="status"><span class="dot"></span><span id="state">…</span><div id="detail" style="font-size:12px;opacity:.7;margin-top:3px"></div></div>
+  <div id="pair">
+    <label for="hub">Hub address</label>
+    <input id="hub" placeholder="http://127.0.0.1:4629">
+    <label for="name">This browser's name (agents use it)</label>
+    <input id="name" placeholder="brave">
+    <label for="user">Hub username</label>
+    <input id="user" autocomplete="username">
+    <label for="pw">Password</label>
+    <input id="pw" type="password" autocomplete="current-password">
+    <button id="go">Pair</button>
+  </div>
+  <div id="paired" class="hidden">
+    <button id="again" class="ghost">Reconnect</button>
+    <button id="forget" class="ghost">Unpair</button>
+  </div>
+  <div id="grant" class="hidden">
+    <div id="msg">This browser hasn't allowed the extension on all sites yet, so agents can't read pages.</div>
+    <button id="allow">Allow on all sites</button>
+  </div>
+  <div id="msg2" style="margin-top:8px;font-size:12px"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

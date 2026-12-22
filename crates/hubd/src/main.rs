@@ -1,5 +1,6 @@
 //! hubd: the Agent Hub server.
 mod artcraft;
+mod browser;
 mod claude;
 mod auth;
 mod config;
