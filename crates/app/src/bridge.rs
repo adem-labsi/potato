@@ -37,6 +37,10 @@ pub mod qobject {
         /// Fetch a hub file to Downloads (`open` false) or to a temporary folder to open it.
         #[qinvokable]
         fn fetch(self: Pin<&mut Backend>, path: &QString, name: &QString, open: bool) -> i32;
+        /// Copy a whole hub folder, with everything in it, to Downloads.
+        #[qinvokable]
+        #[cxx_name = "fetchFolder"]
+        fn fetch_folder(self: Pin<&mut Backend>, root: &QString, path: &QString) -> i32;
         #[qinvokable]
         fn copy(self: &Backend, text: &QString);
         #[qinvokable]
@@ -94,7 +98,7 @@ use cxx_qt::{CxxQtThread, Threading};
 use cxx_qt_lib::QString;
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -310,6 +314,107 @@ fn fetch_to(path: &str, name: &str, open: bool) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
+/// Stream one hub file into a local file, complete or not at all.
+fn fetch_into(path: &str, dest: &Path) -> Result<(), String> {
+    let res = client().get(path, None).map_err(|e| e.to_string())?;
+    if res.status() != 200 {
+        return Err(format!("status {}", res.status().as_u16()));
+    }
+    let size = res.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    let copy = || -> std::io::Result<u64> {
+        let mut file = std::fs::File::create(dest)?;
+        let n = std::io::copy(&mut res.into_body().into_reader(), &mut file)?;
+        file.sync_all().map(|_| n)
+    };
+    match copy() {
+        Ok(n) if size.is_none_or(|s| s == n) => Ok(()),
+        r => {
+            let _ = std::fs::remove_file(dest);
+            Err(r.map_or_else(|e| e.to_string(), |n| format!("only {n} bytes arrived")))
+        }
+    }
+}
+
+/// What a folder download saved, and what it could not (paths inside the folder).
+#[derive(Default)]
+struct Copied {
+    files: u64,
+    missed: Vec<String>,
+}
+
+/// Copy the hub folder `rel` into the (new) local folder `dest`, folder by folder. Nothing is left out
+/// quietly: whatever can't be copied after a few tries is named in `done.missed`.
+fn fetch_tree(root: &str, rel: &str, dest: &Path, shown: &str, depth: usize, done: &mut Copied) -> Result<(), String> {
+    let list = || {
+        let mut last = String::new();
+        for wait in [0, 300, 1500] {
+            std::thread::sleep(Duration::from_millis(wait));
+            let (status, v) = client().json("GET", &format!("/api/files?root={root}&path={}", links::encode(rel)), "");
+            match v["entries"].as_array() {
+                Some(e) if status == 200 => return Ok(e.clone()),
+                _ => last = v["error"].as_str().map_or_else(|| format!("Could not read {rel} ({status})"), Into::into),
+            }
+        }
+        Err(last)
+    };
+    for e in list()? {
+        let name = e["name"].as_str().unwrap_or_default();
+        let inner = if shown.is_empty() { name.to_string() } else { format!("{shown}/{name}") };
+        // a name is never trusted to lead out of the folder
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
+            done.missed.push(inner);
+            continue;
+        }
+        let (sub, to) = (format!("{rel}/{name}"), dest.join(name));
+        if e["dir"].as_bool() == Some(true) {
+            // links can loop: stop far below any real folder
+            if depth >= 40 || std::fs::create_dir(&to).is_err() || fetch_tree(root, &sub, &to, &inner, depth + 1, done).is_err() {
+                done.missed.push(format!("{inner}/"));
+            }
+            continue;
+        }
+        let url = format!("/api/files/raw?root={root}&path={}&download", links::encode(&sub));
+        if [0, 300, 1500].iter().any(|&wait| {
+            std::thread::sleep(Duration::from_millis(wait));
+            fetch_into(&url, &to).is_ok()
+        }) {
+            done.files += 1;
+        } else {
+            done.missed.push(inner);
+        }
+    }
+    Ok(())
+}
+
+/// A whole hub folder as a new folder in Downloads (`name`, or `name (2)` when that exists).
+fn fetch_folder_to(root: &str, rel: &str) -> Result<(PathBuf, Copied), String> {
+    let rel = rel.trim_matches('/');
+    let name = rel.rsplit('/').next().filter(|n| !n.is_empty() && *n != "." && *n != "..").unwrap_or("files").to_string();
+    let base = downloads_dir();
+    std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    let mut dest = base.join(&name);
+    let mut made = false;
+    for n in 2..1000 {
+        match std::fs::create_dir(&dest) {
+            Ok(()) => {
+                made = true;
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => dest = base.join(format!("{name} ({n})")),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    if !made {
+        return Err("Too many folders with that name".into());
+    }
+    let mut done = Copied::default();
+    if let Err(e) = fetch_tree(root, rel, &dest, "", 0, &mut done) {
+        let _ = std::fs::remove_dir(&dest); // still empty: the first listing failed
+        return Err(e);
+    }
+    Ok((dest, done))
+}
+
 impl cxx_qt::Initialize for qobject::Backend {
     fn initialize(mut self: Pin<&mut Self>) {
         *UI.lock().unwrap() = Some(self.qt_thread());
@@ -421,6 +526,14 @@ impl qobject::Backend {
                 let url = format!("file://{}", p.to_string_lossy().split('/').map(links::encode).collect::<Vec<_>>().join("/"));
                 (200, json!({"path": p, "url": url}))
             }
+            Err(e) => (0, json!({"error": e})),
+        })
+    }
+
+    pub fn fetch_folder(self: Pin<&mut Self>, root: &QString, path: &QString) -> i32 {
+        let (root, path) = (root.to_string(), path.to_string());
+        Self::spawn(move || match fetch_folder_to(&root, &path) {
+            Ok((p, done)) => (200, json!({"path": p, "files": done.files, "missed": done.missed})),
             Err(e) => (0, json!({"error": e})),
         })
     }

@@ -50,6 +50,7 @@ The server is written in Rust and runs in podman; you use it through a Qt deskto
   - `/shared`: visible to every user.
   - `/scratchpad/<name>/<agent>`: each agent's temporary files (its `TMPDIR`).
   - Files the agents create appear in the chat with view, download and open-in-app links.
+  - The Files page downloads single files or whole folders (with everything in them) to Downloads.
 - **Agent ↔ agent:** agents run `agent-hub send <id> "msg"` / `agent-hub list` to work together. A
   per-run token limits this to the user they work for.
 - **ArtCraft apps & Blender** (latest stable releases, checksum-verified; fetched by the first build and

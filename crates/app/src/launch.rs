@@ -36,6 +36,21 @@ pub fn listen(on_raise: impl Fn(String) + Send + 'static) {
     });
 }
 
+/// Recreate the host folders of the container's bind mounts. Deleting the clone (or one of its runtime
+/// folders) would otherwise make `podman start` fail with "cannot stat ...: No such file or directory".
+fn ensure_bind_dirs(name: &str) {
+    let format = r#"{{range .Mounts}}{{.Type}} {{.Source}}{{"\n"}}{{end}}"#;
+    let Ok(out) = Command::new("podman").args(["inspect", "--format", format, name]).output() else { return };
+    if !out.status.success() {
+        return;
+    }
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if let Some(path) = line.strip_prefix("bind ") {
+            let _ = std::fs::create_dir_all(path);
+        }
+    }
+}
+
 /// Makes sure the hub answers, starting its container when it's the one on this computer.
 pub fn ensure_hub() -> Result<(), String> {
     if client().healthy() {
@@ -46,6 +61,7 @@ pub fn ensure_hub() -> Result<(), String> {
         return Err(format!("No Agent Hub answers at {server}."));
     }
     let name = container();
+    ensure_bind_dirs(&name);
     let out = Command::new("podman").args(["start", &name]).output().map_err(|e| format!("podman could not be started: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());

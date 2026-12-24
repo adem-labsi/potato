@@ -360,6 +360,19 @@ QtObject {
         const name = path.split("/").pop()
         later(backend.fetch(rawPath(root, path) + "&download", name, false), r => r.error ? notice = r.error : saved("Saved to " + r.path))
     }
+    /// Saves a folder with everything in it as a folder in Downloads.
+    function downloadFolder(root, path) {
+        saved("Downloading " + path.split("/").pop() + "…")
+        later(backend.fetchFolder(root, path), r => {
+            if (r.error)
+                return notice = r.error
+            const n = r.files + (r.files === 1 ? " file" : " files")
+            if (r.missed.length)
+                notice = "Saved " + n + " to " + r.path + ", but " + r.missed.length + " could not be copied: " + r.missed.slice(0, 8).join(", ") + (r.missed.length > 8 ? "…" : "")
+            else
+                saved("Saved " + n + " to " + r.path)
+        })
+    }
     /// A short path an agent wrote (`look/photo.png`): the project's file whose path ends with it, newest first
     function findInProject(rel, then) {
         const base = projectPath ? projectPath + "/" : ""

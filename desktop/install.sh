@@ -23,8 +23,9 @@ if [ "${RECREATE:-0}" = 1 ] || ! podman image exists "$IMAGE"; then
 	keep_versions_done
 fi
 [ "${RECREATE:-0}" = 1 ] && podman rm -f "$NAME" >/dev/null 2>&1 || true
+# bind mount sources must exist, also when the container already exists (for example after a fresh clone)
+mkdir -p workspace shared scratchpad users
 if ! podman container exists "$NAME"; then
-	mkdir -p workspace shared scratchpad users
 	# with nvidia-container-toolkit set up, Blender in the hub renders on the NVIDIA GPU
 	GPU=()
 	if nvidia-ctk cdi list 2>/dev/null | grep -qx 'nvidia.com/gpu=all'; then GPU=(--device nvidia.com/gpu=all); fi

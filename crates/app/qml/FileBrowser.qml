@@ -276,7 +276,15 @@ Rectangle {
                                     text: row.app ? (table.narrow ? "Open" : "Open in " + row.app.name) : ""
                                     onClicked: Hub.openInApp(row.app, "me", root.full(root.join(row.e.name)))
                                 }
-                                Btn { visible: !row.e.dir; small: true; ghost: true; iconOnly: true; iconName: "download"; text: "Download " + row.e.name; onClicked: Hub.download("me", root.full(root.join(row.e.name))) }
+                                Btn {
+                                    visible: !row.e.up
+                                    small: true
+                                    ghost: true
+                                    iconOnly: true
+                                    iconName: "download"
+                                    text: (row.e.dir ? "Download the folder " : "Download ") + row.e.name
+                                    onClicked: row.e.dir ? Hub.downloadFolder("me", root.full(root.join(row.e.name))) : Hub.download("me", root.full(root.join(row.e.name)))
+                                }
                                 Btn { visible: !row.e.up; small: true; ghost: true; iconOnly: true; iconName: "trash"; text: "Delete " + row.e.name; onClicked: root.remove(row.e) }
                                 Icon { visible: !!row.e.dir && !row.e.up; name: "right"; size: 14; height: 24; color: Theme.fgMuted }
                             }
