@@ -41,8 +41,11 @@ QtObject {
     readonly property color agentTone: "#45c4d6"
     readonly property color folder: "#d9b45a"
 
-    readonly property string sans: "Inter"
-    readonly property string mono: Qt.fontFamilies().indexOf("JetBrains Mono") >= 0 ? "JetBrains Mono" : "monospace"
+    // the user's own font (the one their Zen browser uses), Inter and JetBrains Mono when it isn't installed
+    readonly property var families: Qt.fontFamilies()
+    readonly property string sans: families.indexOf("ComicShannsMono Nerd Font") >= 0 ? "ComicShannsMono Nerd Font" : "Inter"
+    readonly property string mono: families.indexOf("ComicShannsMono Nerd Font Mono") >= 0 ? "ComicShannsMono Nerd Font Mono"
+        : families.indexOf("JetBrains Mono") >= 0 ? "JetBrains Mono" : "monospace"
     // Text size (Account → Appearance, Ctrl + / Ctrl − / Ctrl 0): every font and the height of every row,
     // button and field that holds text grow with it. Kept between launches.
     readonly property var textScales: [0.9, 1, 1.1, 1.25, 1.4, 1.6, 1.8, 2]
