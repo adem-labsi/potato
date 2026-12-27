@@ -101,15 +101,6 @@ Rectangle {
         title: "Upload a folder"
         onAccepted: root.upload([selectedFolder])
     }
-    DropArea {
-        id: drop
-        anchors.fill: parent
-        keys: ["text/uri-list"]
-        onDropped: e => {
-            root.upload(Array.from(e.urls))
-            e.accept(Qt.CopyAction)
-        }
-    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -307,6 +298,27 @@ Rectangle {
                     text: "Nothing here yet. Only you (and admins) can see this project’s folder. Agents save their work here; drop files to upload."
                 }
             }
+        }
+    }
+    // over everything, so no row or button can take the drag first. Any drag that carries files counts,
+    // whatever it calls them, and it is always a copy (Dolphin offers a move, which would delete the originals)
+    DropArea {
+        id: drop
+        anchors.fill: parent
+        z: 10
+        onEntered: d => {
+            if (Hub.carriesFiles(d))
+                d.accept(Qt.CopyAction)
+            else
+                d.accepted = false
+        }
+        onPositionChanged: d => { if (Hub.carriesFiles(d)) d.accept(Qt.CopyAction) }
+        onDropped: d => {
+            const urls = Hub.droppedUrls(d)
+            if (!urls.length)
+                return
+            d.accept(Qt.CopyAction)
+            root.upload(urls)
         }
     }
 }

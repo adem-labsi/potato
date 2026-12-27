@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
+#include <QDropEvent>
 #include <QFontDatabase>
 #include <QIcon>
 #include <QImage>
@@ -100,6 +101,32 @@ extern "C" char *hub_clipboard_files(const char *dir)
             out << QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
     }
     return strdup(out.join(QLatin1Char('\n')).toUtf8().constData());
+}
+
+// Test aid: what the window gets when a file manager drags files in over its edge and drops them at (x, y).
+extern "C" bool hub_drop_files(const char *urls, int x, int y)
+{
+    for (QWindow *w : QGuiApplication::topLevelWindows())
+        if (auto *q = qobject_cast<QQuickWindow *>(w)) {
+            QMimeData data;
+            QList<QUrl> list;
+            for (const QString &u : QString::fromUtf8(urls).split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+                list << QUrl(u);
+            // "text:" first: the files as plain text only, as some drag sources send them
+            if (QString::fromUtf8(urls).startsWith(QLatin1String("text:")))
+                data.setText(QString::fromUtf8(urls).mid(5));
+            else
+                data.setUrls(list);
+            const Qt::DropActions all = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+            QDragEnterEvent enter(QPointF(2, 2), all, &data, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(q, &enter);
+            QDragMoveEvent move(QPointF(x, y), all, &data, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(q, &move);
+            QDropEvent drop(QPointF(x, y), all, &data, Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(q, &drop);
+            return drop.isAccepted();
+        }
+    return false;
 }
 
 // Test aid: saves what our own window shows.

@@ -9,6 +9,14 @@ The server is written in Rust and runs in podman; you use it through a Qt deskto
 - **Agents:** Claude Code (master) and OpenCode · DeepSeek (free), plus Freebuff (slave, default model
   `deepseek/deepseek-v4-flash-fast`). An admin connects them (**Log in with Claude**, **Test connection**,
   **Log in with Freebuff**) before they can be enabled.
+- **More Claude accounts:** **Add a Claude account** (under the agent list) adds another Claude Code agent
+  signed in to an account of its own (its login lives in `~/.claude/accounts/<id>` in the Claude volume).
+  Each has its own limits: in team mode the leader shares work out among all of them, and when one reaches
+  its limit the next takes over the chat.
+- **Renders you can watch:** the activity panel shows every render or encode an agent started (also ones
+  detached with `job start`) with its progress and a picture of the frame it is at.
+- **Jobs that report back:** when a `job start` job ends and its agent hasn't looked, the hub tells the agent
+  in its chat, so it carries on without being asked to check.
 - **Projects:** each project is a private git sandbox in the user's folder (`users/<name>/projects/<slug>`)
   with files, branches, commits, diffs, pull, and a project-scoped file browser. Every project sandbox gets
   the **same single hub connection**: the `agent-hub` CLI and per-run token for the agent-to-agent relay,

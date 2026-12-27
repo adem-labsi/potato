@@ -27,6 +27,7 @@ Modal {
                 return root.close()
             root.aid = Hub.agentDialog
             root.loginUrl = root.error = code.text = ""
+            nameBox.text = root.a.name || ""
             root.loginBusy = root.testing = false
             root.loadModels()
             root.open()
@@ -51,7 +52,7 @@ Modal {
     function login(action) {
         loginBusy = true
         loginUrl = error = ""
-        Hub.act({ action: action }, r => {
+        Hub.act({ action: action, id: aid }, r => {
             loginBusy = false
             if (r.url) {
                 loginUrl = r.url
@@ -66,7 +67,7 @@ Modal {
             return
         loginBusy = true
         error = ""
-        Hub.act({ action: "claudeLoginCode", code: code.text.trim() }, r => {
+        Hub.act({ action: "claudeLoginCode", id: aid, code: code.text.trim() }, r => {
             loginBusy = false
             if (r.ok)
                 loginUrl = code.text = ""
@@ -136,8 +137,29 @@ Modal {
     }
 
     Section {
+        visible: root.a.kind === "claude"
+        title: "Name"
+        lead: "Shown in the agent list and the chat tabs, so you can tell your Claude accounts apart."
+        RowLayout {
+            spacing: 8
+            Input {
+                id: nameBox
+                Layout.fillWidth: true
+                placeholderText: "For example: Claude · work account"
+                onAccepted: if (rename.enabled) rename.clicked()
+            }
+            Btn {
+                id: rename
+                text: "Save"
+                enabled: nameBox.text.trim() !== "" && nameBox.text.trim() !== root.a.name
+                onClicked: Hub.act({ action: "rename", id: root.aid, name: nameBox.text.trim() }, r => root.error = r.error || "")
+            }
+        }
+    }
+    Section {
         title: "Connection"
-        lead: root.a.kind === "claude" ? "Sign in with your Claude account. The login is kept in the hub's own storage."
+        lead: root.a.account ? "Sign in with another Claude account than the other Claude agents use. Each account has its own usage limits: in team mode the leading agent shares the work out among all of them, and when one reaches its limit the next one takes over the chat."
+            : root.a.kind === "claude" ? "Sign in with your Claude account. The login is kept in the hub's own storage. To let several Claude accounts work together, add more under the agent list."
             : root.a.kind === "freebuff" ? "Freebuff is the free AI coding agent CLI. Sign in once: open the login page, approve it in your browser, then test the connection."
             : "No key needed: the free DeepSeek model is served by OpenCode Zen. Pick a model, then test the connection (sends a tiny “Reply OK” prompt)."
         RowLayout {
@@ -266,6 +288,19 @@ Modal {
         }
     }
     footer: [
+        Btn {
+            visible: !!root.a.account
+            ghost: true
+            danger: true
+            iconName: "trash"
+            text: "Remove account"
+            onClicked: Hub.confirm("Remove “" + root.a.name + "” and sign it out? Its chats are kept on the hub but no longer shown.", "Remove", () => Hub.act({ action: "claudeAccountRemove", id: root.aid }, r => {
+                if (r.error)
+                    root.error = r.error
+                else
+                    root.close()
+            }), true)
+        },
         T { text: "Changes apply to the agent’s next message."; font.pixelSize: Theme.xs; color: Theme.fgMuted; Layout.fillWidth: true },
         Btn { primary: true; iconName: "plug"; enabled: !root.testing; text: root.testing ? "Testing…" : "Test connection"; onClicked: root.test() }
     ]

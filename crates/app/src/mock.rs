@@ -86,7 +86,7 @@ fn sample(dir: &Path) -> Value {
         {"content": "Write the flyer", "status": "in_progress", "activeForm": "Writing the flyer"},
         {"content": "Render the flyer animation", "status": "pending", "activeForm": "Rendering the flyer animation"}]);
     claude_agent["procs"] = json!([{"pid": 4242, "name": "ffmpeg", "command": "ffmpeg -i flyer_%04d.png -c:v libx264 flyer.mp4", "startedAt": t - 70_000, "cpu": 312.0,
-        "progress": {"value": 0.46, "text": "00:13 of 00:30 · 1.03x"}}]);
+        "progress": {"value": 0.46, "text": "00:13 of 00:30 · 1.03x"}, "preview": {"v": 1, "name": "flyer_0013.png"}}]);
     claude_agent["session"] = json!({"background": 2});
     json!({
         "agents": {"claude": claude_agent, "opencode": agent("opencode", "OpenCode · DeepSeek", "opencode/deepseek-v4-flash-free", true, true, deepseek), "freebuff": agent("freebuff", "Freebuff", "", false, false, json!([]))},
@@ -316,6 +316,7 @@ fn handle(hub: &Arc<Hub>, mut s: TcpStream) {
             }
         }
         "/api/files/raw" => send_file(&mut s, inside(&files, &arg("path")), range),
+        "/api/preview" => send_file(&mut s, inside(&files, "projects/garden-shop/poster.png"), range),
         "/api/files" if query.contains("search=") => {
             let q = arg("search").to_lowercase();
             let all = ["poster.png", "prices.csv", "report.docx", "flyer/front.svg", "notes.md"];
@@ -382,6 +383,7 @@ fn handle(hub: &Arc<Hub>, mut s: TcpStream) {
                 "projectLog" => json!({"commits": [{"hash": "1e838e5", "author": "Ann", "date": "2026-12-16T10:12:00Z", "subject": "Poster: calmer background and a larger logo"}, {"hash": "12ee5fd", "author": "Claude Code", "date": "2026-12-15T09:00:00Z", "subject": "Price list"}]}),
                 "projectDiff" => json!({"cached": "", "diff": "diff --git a/prices.csv b/prices.csv\nindex 3f1..9ab 100644\n--- a/prices.csv\n+++ b/prices.csv\n@@ -12,3 +12,3 @@ item,price,stock\n Lavender,4.50,120\n-Rosemary,3.90\n+Rosemary,3.90,64\n <b>not html</b>"}),
                 "claudeLogin" => json!({"error": "Not in the sample server"}),
+                "claudeAccountAdd" => json!({"id": "claude-2"}),
                 "projectCreate" => json!({"error": "git clone failed: repository not found"}),
                 _ => json!({"ok": true}),
             };
@@ -416,6 +418,19 @@ fn handle(hub: &Arc<Hub>, mut s: TcpStream) {
                 "teamMode" => hub.change(|s| s["teamMode"] = body["on"].clone()),
                 "enable" => hub.change(|s| s["agents"][body["id"].as_str().unwrap()]["enabled"] = body["enabled"].clone()),
                 "order" => hub.change(|s| s["order"] = body["order"].clone()),
+                "claudeAccountAdd" => hub.change(|s| {
+                    let mut a = s["agents"]["claude"].clone();
+                    (a["id"], a["name"], a["connected"], a["enabled"], a["account"], a["messages"]) = (json!("claude-2"), json!("Claude Code · account 2"), json!(false), json!(false), json!(true), json!([]));
+                    (a["connectInfo"], a["todos"], a["procs"], a["activity"]) = (json!("Not signed in yet"), json!([]), json!([]), Value::Null);
+                    s["agents"]["claude-2"] = a;
+                    s["order"].as_array_mut().unwrap().push(json!("claude-2"));
+                }),
+                "rename" => hub.change(|s| s["agents"][body["id"].as_str().unwrap()]["name"] = body["name"].clone()),
+                "claudeAccountRemove" => hub.change(|s| {
+                    let id = body["id"].as_str().unwrap().to_string();
+                    s["agents"].as_object_mut().unwrap().remove(&id);
+                    s["order"].as_array_mut().unwrap().retain(|o| o != &json!(id));
+                }),
                 "answer" => hub.change(|s| s["agents"]["claude"]["messages"].as_array_mut().unwrap().last_mut().unwrap()["answered"] = json!(true)),
                 _ => {}
             }

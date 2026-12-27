@@ -21,6 +21,8 @@ struct Login {
 }
 
 static CLAUDE: Mutex<Option<Arc<Login>>> = Mutex::new(None);
+/// the Claude account (agent id) the login under way is for
+static CLAUDE_FOR: Mutex<String> = Mutex::new(String::new());
 static FREEBUFF: Mutex<Option<Arc<Login>>> = Mutex::new(None);
 
 /// Starts the CLI and waits for the URL it prints; the process then keeps waiting for the approval.
@@ -94,10 +96,17 @@ async fn start(slot: &'static Mutex<Option<Arc<Login>>>, cmd: &str, a: &[&str], 
     }
 }
 
-pub async fn start_claude(console: bool) -> Res<String> {
+/// Signs the Claude account `id` in: "claude" is the first one, the others (claude-2…) keep theirs in a folder
+/// of their own.
+pub async fn start_claude(id: &str, console: bool) -> Res<String> {
     static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https://\S+").unwrap());
     let mode = if console { "--console" } else { "--claudeai" };
-    let env = vec![("BROWSER".into(), "false".into())];
+    if hub().kind(id)? != "claude" {
+        return Err("That is not a Claude account.".into());
+    }
+    let mut env: Env = hub().env_for(id).into_iter().filter(|(k, _)| k == "CLAUDE_CONFIG_DIR").collect();
+    env.push(("BROWSER".into(), "false".into()));
+    *lock(&CLAUDE_FOR) = id.to_string();
     // abandoned after 10 minutes
     start(&CLAUDE, "claude", &["auth", "login", mode], env, &URL, 30, Some(Duration::from_secs(600))).await
 }
@@ -111,7 +120,8 @@ pub async fn submit_claude_code(code: &str) -> Res<(bool, String)> {
     let _ = tokio::time::timeout(Duration::from_secs(60), l.closed.cancelled()).await;
     l.stop.cancel();
     let said = lock(&l.output).get(before..).unwrap_or("").trim().to_string();
-    let (ok, info) = hub().connect("claude").await?;
+    let id = lock(&CLAUDE_FOR).clone();
+    let (ok, info) = hub().connect(if id.is_empty() { "claude" } else { &id }).await?;
     Ok((ok, if ok || said.is_empty() { info } else { format!("{info}\n{said}") }))
 }
 

@@ -46,7 +46,7 @@ fn link(target: &Path, at: &Path) {
     }
 }
 
-fn link_all(dir: &Path, names: &[String]) {
+pub fn link_all(dir: &Path, names: &[String]) {
     if let Err(e) = fs::create_dir_all(dir) {
         return eprintln!("skill sync failed for {}: {e}", dir.display());
     }

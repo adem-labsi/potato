@@ -18,6 +18,7 @@ Errors: non-2xx with `{"error": "..."}`. Signed-out requests get 401. State type
 | `GET /api/files?root=me&path=` / `&find=ext,ext` | unchanged |
 | `DELETE /api/files?path=[&project=]` | deletes a file, or a folder with its content; the project's own folder is refused |
 | `GET/PUT /api/files/raw?root=me&path=[&project=][&download]` | unchanged, plus HTTP Range on GET (video) |
+| `GET /api/preview?pid=` | a small JPEG of what that program of one of your agents is rendering or encoding now (`procs[].preview`); 404 when there is none |
 | `POST /api/account/password` `{current,next,confirm}` | `{ok:"message"}` and a fresh cookie |
 | `GET /api/files?search=text` | `{files:[{path,size,mtime}]}`: up to 20 files of the project whose path contains the text, best first |
 | `GET /api/users` (admin) | `{users:[{username,role,createdAt,lastLogin,messages,storage:{bytes,files}}]}` |
@@ -62,7 +63,8 @@ was moved comes back to it. Stop ends the turn only; messages the session had no
 | `stopAll {id}` | end the turn and everything the session runs in the background |
 | `stopStep {id,step}` | stop one background command or sub-agent |
 
-Agents also have `todos [{content,status,activeForm}]` (the agent's to-do list), `procs [{pid,name,command,startedAt,cpu,progress?,text?}]`
-(programs its work started; `progress {value 0..1,text}` for ffmpeg, Blender and anything printing a percentage) and
+Agents also have `todos [{content,status,activeForm}]` (the agent's to-do list), `procs [{pid,name,command,startedAt,cpu,progress?{value,text},preview?{v,name}}]`
+(programs its work started, also detached ones such as `job start`; `progress {value 0..1,text}` for ffmpeg, Blender and anything printing a percentage;
+`preview {v,name}` when the hub has a picture of the frame it is at: get it from `/api/preview?pid=`, again when `v` changes) and
 `session {background}` or null. Event `{type:"procs",agentId,procs}` updates `procs` live. Background steps carry
 `outputFile` and, while running, `progress`. Programs can report progress by writing to `$AGENT_HUB_PROGRESS/<pid>.log`.

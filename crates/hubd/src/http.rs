@@ -73,6 +73,7 @@ pub fn router() -> Router {
         .route("/api/apps", get(|| async { Json(json!({ "apps": artcraft::app_status() })) }))
         .route("/api/files", get(list_files).delete(delete_file))
         .route("/api/files/raw", get(read_file).put(write_file))
+        .route("/api/preview", get(preview))
         .route("/api/account/password", post(own_password))
         .route("/api/users", get(list_users).post(edit_users))
         .route("/api/connectors/start", get(connector_start))
@@ -357,7 +358,7 @@ async fn events(Extension(who): Extension<Who>) -> Reply {
 /// Agent setup and accounts on external services are shared by everyone: admins only.
 const ADMIN_ACTIONS: &[&str] = &[
     "connect", "claudeLogin", "claudeLoginCode", "freebuffLogin", "apps", "connectors", "disconnect", "enable", "model",
-    "order", "clearLimit", "secrets", "teamMode",
+    "order", "clearLimit", "secrets", "teamMode", "claudeAccountAdd", "claudeAccountRemove", "rename",
 ];
 
 async fn action(Extension(who): Extension<Who>, req: Request) -> Reply {
@@ -388,10 +389,16 @@ async fn action(Extension(who): Extension<Who>, req: Request) -> Reply {
     let checked = |(ok, info): (bool, String)| json!({ "ok": ok, "info": info });
     match action.as_str() {
         "connect" => return ok(checked(h.connect(&id).await?)),
-        "claudeLogin" => return ok(json!({ "url": login::start_claude(b["mode"] == "console").await? })),
+        "claudeLogin" => {
+            let id = if id.is_empty() { "claude".to_string() } else { id };
+            return ok(json!({ "url": login::start_claude(&id, b["mode"] == "console").await? }));
+        }
+        "claudeAccountAdd" => return ok(json!({ "id": h.add_claude_account()? })),
+        "claudeAccountRemove" => h.remove_claude_account(&id)?,
+        "rename" => h.rename_agent(&id, &s("name"))?,
         "claudeLoginCode" => return ok(checked(login::submit_claude_code(&s("code")).await?)),
         "freebuffLogin" => return ok(json!({ "url": login::start_freebuff(h.env()).await? })),
-        "models" => return ok(json!({ "models": runners::list_models(&h.kind(&id)?, &h.env()).await })),
+        "models" => return ok(json!({ "models": runners::list_models(&h.kind(&id)?, &h.env_for(&id)).await })),
         "apps" => h.set_apps(&b["apps"])?,
         "connectors" => h.set_connectors(&b["ids"])?,
         "disconnect" => {
@@ -565,6 +572,18 @@ fn parse_range(h: &str, size: u64) -> Result<Option<(u64, u64)>, ()> {
         _ => return Ok(None),
     };
     if from >= size { Err(()) } else { Ok(Some((from, to))) }
+}
+
+/// The picture of what one of the user's agents is rendering or encoding right now (monitor.rs).
+async fn preview(Extension(who): Extension<Who>, uri: Uri) -> Reply {
+    let u = me(who)?;
+    let pid = arg(&query(&uri), "pid").parse::<u32>().unwrap_or(0);
+    let Some(file) = crate::monitor::preview_file(pid, &u.username) else { return fail(StatusCode::NOT_FOUND, "Not found") };
+    let Ok(bytes) = tokio::fs::read(&file).await else { return fail(StatusCode::NOT_FOUND, "Not found") };
+    let mut r = (StatusCode::OK, bytes).into_response();
+    set(&mut r, header::CONTENT_TYPE, raw_type(&file).unwrap_or("image/jpeg"));
+    set(&mut r, header::CACHE_CONTROL, "no-store");
+    Ok(r)
 }
 
 async fn read_file(Extension(who): Extension<Who>, uri: Uri, headers: HeaderMap) -> Reply {

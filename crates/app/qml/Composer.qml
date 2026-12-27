@@ -281,10 +281,19 @@ Rectangle {
     DropArea {
         id: drop
         anchors.fill: parent
-        keys: ["text/uri-list"]
-        onDropped: e => {
-            root.attach(e.urls.filter(u => String(u).startsWith("file:")))
-            e.accept(Qt.CopyAction)
+        onEntered: d => {
+            if (Hub.carriesFiles(d))
+                d.accept(Qt.CopyAction)
+            else
+                d.accepted = false
+        }
+        onPositionChanged: d => { if (Hub.carriesFiles(d)) d.accept(Qt.CopyAction) }
+        onDropped: d => {
+            const urls = Hub.droppedUrls(d)
+            if (!urls.length)
+                return
+            d.accept(Qt.CopyAction)
+            root.attach(urls)
         }
     }
 

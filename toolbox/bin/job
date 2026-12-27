@@ -3,13 +3,18 @@
 #
 #   job start NAME [--] CMD ARGS…   start CMD detached; output goes to NAME.log
 #   job list                        this project's jobs: running or finished (exit code), and the last log line
-#   job log NAME [LINES]            the end of NAME's log (default 30 lines)
+#   job log NAME [LINES]            the end of NAME's log (default 30 lines), then whether it still runs
 #   job wait NAME [SECONDS]         wait until NAME ends (or SECONDS pass); exits with its code
 #   job stop NAME                   stop NAME and everything it started (its process group)
 #
 # Jobs live in <project>/.agent-hub/jobs (not committed), so every agent of the project sees the same jobs; the
 # project is $AGENT_HUB_PROJECT_DIR, else the nearest folder up from here with an .agent-hub, else the git root.
 # Make long jobs restartable (skip outputs that exist) so a stopped job can simply be started again.
+#
+# Whether a job still runs is what `job list`, `job log` and `job wait` say (running, or its exit code): the
+# end of a log doesn't tell. When a job ends and the agent that started it has not looked since, the hub tells
+# that agent in its chat, so there is no need to stay and wait, and never a reason to `tail -f` a log (that
+# doesn't end when the job does).
 # For GPU-heavy work, start it as: job start NAME gpu-run CMD…
 set -uo pipefail
 root() {
@@ -31,6 +36,13 @@ state() {
 	else echo "ended without an exit code (killed?)"; fi
 }
 named() { [[ ${1:-} =~ ^[A-Za-z0-9._-]+$ ]] || die "give a job name (letters, digits, . _ -)"; }
+# the caller now knows how the job ended: the hub need not tell its agent
+seen() {
+	running "$1" && return
+	# another agent's job: its own agent is still told
+	[ -e "$J/$1.by" ] && [ "$(sed -n 3p "$J/$1.by")" != "${AGENT_HUB_SELF:-}" ] && return
+	: >"$J/$1.seen"
+}
 
 cmd=${1:-list}
 [ $# -gt 0 ] && shift
@@ -41,7 +53,9 @@ start)
 	[ $# -gt 0 ] || die "usage: job start NAME [--] CMD ARGS…"
 	mkdir -p "$J"
 	running "$name" && die "$name is still running (job stop $name, or pick another name)"
-	rm -f "$J/$name.exit" "$J/$name.pid"
+	rm -f "$J/$name.exit" "$J/$name.pid" "$J/$name.seen" "$J/$name.told" "$J/$name.by"
+	# who to tell when it ends (the hub reads this)
+	[ -n "${AGENT_HUB_SELF:-}" ] && printf '%s\n%s\n%s\n' "${AGENT_HUB_USER:-}" "${AGENT_HUB_PROJECT:-}" "$AGENT_HUB_SELF" >"$J/$name.by"
 	printf '== %s UTC  %s\n== in %s\n' "$(date -u '+%F %T')" "$*" "$PWD" >"$J/$name.log"
 	# setsid: its own session and process group, so it outlives the agent's command and stops as a whole
 	setsid bash -c 'echo $$ >"$0.pid"; "$@"; c=$?; echo $c >"$0.exit"; printf "== exit %s at %s UTC\n" $c "$(date -u "+%F %T")"; exit $c' \
@@ -49,6 +63,7 @@ start)
 	for _ in $(seq 50); do [ -s "$J/$name.pid" ] && break; sleep 0.1; done
 	echo "started $name (pid $(pid "$name")); log: $J/$name.log"
 	echo "check it with: job list · job log $name · job wait $name · job stop $name"
+	[ -e "$J/$name.by" ] && echo "You are told in this chat when it ends, so you can go on with other work or end your turn."
 	;;
 list)
 	shopt -s nullglob
@@ -57,12 +72,15 @@ list)
 	for l in "${logs[@]}"; do
 		n=$(basename "$l" .log)
 		printf '%-24s %-34s %s\n' "$n" "$(state "$n")" "$(tail -n 1 "$l" | tr -d '\r' | cut -c1-120)"
+		seen "$n"
 	done
 	;;
 log)
 	named "${1:-}"
 	[ -e "$J/$1.log" ] || die "no job named $1"
 	tail -n "${2:-30}" "$J/$1.log"
+	echo "== $1: $(state "$1")"
+	seen "$1"
 	;;
 wait)
 	named "${1:-}"
@@ -73,17 +91,19 @@ wait)
 		sleep 2
 	done
 	echo "$1: $(state "$1")"
+	seen "$1"
 	exit "$(cat "$J/$1.exit" 2>/dev/null || echo 1)"
 	;;
 stop)
 	named "${1:-}"
-	running "$1" || { echo "$1 is not running ($(state "$1"))"; exit 0; }
+	running "$1" || { echo "$1 is not running ($(state "$1"))"; seen "$1"; exit 0; }
 	p=$(pid "$1")
 	kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p"
 	for _ in $(seq 50); do running "$1" || break; sleep 0.2; done
 	running "$1" && { kill -KILL -- "-$p" 2>/dev/null; sleep 0.5; }
 	# 143 = ended by SIGTERM, as a shell reports it
 	[ -e "$J/$1.exit" ] || echo 143 >"$J/$1.exit"
+	seen "$1"
 	echo "stopped $1"
 	;;
 -h | --help | help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;

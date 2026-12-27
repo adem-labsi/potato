@@ -67,6 +67,10 @@ pub mod qobject {
         fn test_script(self: &Backend) -> QString;
         #[qinvokable]
         fn grab(self: &Backend, path: &QString) -> bool;
+        /// Development builds: files dragged into the window and dropped at (x, y), as a file manager does.
+        #[qinvokable]
+        #[cxx_name = "dropFiles"]
+        fn drop_files(self: &Backend, urls: &QString, x: i32, y: i32) -> bool;
 
         #[qsignal]
         fn reply(self: Pin<&mut Backend>, id: i32, status: i32, payload: QString);
@@ -97,7 +101,7 @@ use crate::{launch, links, proxy, uploads};
 use cxx_qt::{CxxQtThread, Threading};
 use cxx_qt_lib::QString;
 use serde_json::{json, Value};
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, c_int, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
@@ -114,6 +118,7 @@ extern "C" {
     fn hub_set_clipboard(text: *const c_char);
     fn hub_clipboard_files(dir: *const c_char) -> *mut c_char;
     fn hub_grab_window(path: *const c_char) -> bool;
+    fn hub_drop_files(urls: *const c_char, x: c_int, y: c_int) -> bool;
 }
 
 static UI: Mutex<Option<CxxQtThread<qobject::Backend>>> = Mutex::new(None);
@@ -592,6 +597,10 @@ impl qobject::Backend {
         // development builds can load a QML file that walks through the screens (tests/screens.qml)
         let t = if cfg!(debug_assertions) { std::env::var("AGENT_HUB_TEST").unwrap_or_default() } else { String::new() };
         q(&t)
+    }
+
+    pub fn drop_files(&self, urls: &QString, x: i32, y: i32) -> bool {
+        cfg!(debug_assertions) && CString::new(urls.to_string()).is_ok_and(|c| unsafe { hub_drop_files(c.as_ptr(), x, y) })
     }
 
     pub fn grab(&self, path: &QString) -> bool {

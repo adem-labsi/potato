@@ -4,7 +4,8 @@ import QtQuick.Layouts
 import AgentHub
 
 // Beside a chat: the agent's to-do list, what runs for it (sub-agents, background commands, renders, the
-// programs they started) and what finished lately. A click opens one: a sub-agent's chat or a command's output.
+// programs they started, with a picture of the frame a render or encode is at) and what finished lately.
+// A click opens one: a sub-agent's chat or a command's output.
 Rectangle {
     id: root
     property string agentId
@@ -286,6 +287,9 @@ Rectangle {
                         id: pr
                         required property var modelData
                         readonly property var p: modelData.progress || null
+                        /// the frame it is at: a new address each time the hub has a new picture
+                        readonly property var shot: modelData.preview || null
+                        readonly property string shotUrl: shot ? "/api/preview?pid=" + modelData.pid + "&v=" + shot.v : ""
                         Layout.fillWidth: true
                         implicitHeight: pc.implicitHeight + 14
                         radius: 5
@@ -335,6 +339,59 @@ Rectangle {
                                 elide: Text.ElideRight
                                 font.pixelSize: 11
                                 color: Theme.fg2
+                            }
+                            // the frame being rendered or encoded; the last one stays until the next has loaded
+                            Rectangle {
+                                id: frame
+                                objectName: "renderPreview"
+                                visible: !!pr.shot
+                                Layout.fillWidth: true
+                                Layout.topMargin: 2
+                                implicitHeight: Math.round(Math.min(width * (shown.ratio || 0.5625), 320))
+                                radius: 4
+                                color: Theme.bg
+                                border.color: Theme.line
+                                clip: true
+                                Image {
+                                    id: shown
+                                    property real ratio: 0
+                                    anchors.fill: parent
+                                    anchors.margins: 1
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                    cache: false
+                                    onStatusChanged: if (status === Image.Ready && implicitWidth > 0) ratio = implicitHeight / implicitWidth
+                                }
+                                Image {
+                                    id: next
+                                    visible: false
+                                    asynchronous: true
+                                    cache: false
+                                    source: pr.shotUrl ? Hub.media(pr.shotUrl) : ""
+                                    onStatusChanged: if (status === Image.Ready) shown.source = source
+                                }
+                                Spinner { visible: shown.status !== Image.Ready; anchors.centerIn: parent }
+                                HoverHandler { id: over2; cursorShape: Qt.PointingHandCursor }
+                                TapHandler { onTapped: Hub.viewerAsked([{ url: pr.shotUrl, name: pr.shot.name || pr.modelData.name }], 0) }
+                                Rectangle {
+                                    visible: over2.hovered
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    anchors.margins: 6
+                                    width: 22
+                                    height: 22
+                                    radius: 4
+                                    color: Theme.fade(Theme.bg, 0.7)
+                                    Icon { name: "image"; size: 12; anchors.centerIn: parent }
+                                }
+                            }
+                            T {
+                                Layout.fillWidth: true
+                                visible: !!pr.shot && text !== ""
+                                text: pr.shot ? pr.shot.name || "" : ""
+                                elide: Text.ElideMiddle
+                                font.pixelSize: 11
+                                color: Theme.fgMuted
                             }
                         }
                     }

@@ -320,6 +320,20 @@ QtObject {
 
     // ---- files
     function enc(s) { return encodeURIComponent(s) }
+    /// The local files a drag carries. File managers give a URL list, but some sources only give it as
+    /// text/uri-list data or as plain text (one file:// URL per line), depending on the desktop.
+    function droppedUrls(d) {
+        let urls = Array.from(d.urls || []).map(String)
+        if (!urls.length) {
+            let text = ""
+            try { text = d.getDataAsString ? d.getDataAsString("text/uri-list") : "" } catch (e) {}
+            if (!text && d.hasText)
+                text = d.text || ""
+            urls = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("#"))
+        }
+        return urls.filter(u => u.startsWith("file:"))
+    }
+    function carriesFiles(d) { return !!d.hasUrls || droppedUrls(d).length > 0 }
     function rawPath(root, path) { return "/api/files/raw?root=" + root + "&path=" + enc(path) }
     function media(path) { return backend.media + path }
     function ext(name) { return name.includes(".") ? name.split(".").pop().toLowerCase() : "" }

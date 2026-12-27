@@ -16,7 +16,7 @@ project-workflow skill explains the method; this file holds what is specific to 
 ## Paths and commands
 - Deliverables go in `out/`, versioned (`<name>_v01.<ext>`). Scripts that make them live next to their outputs
   and are committed; large media stay out of git (`.gitignore`).
-- Long commands: `job start <name> -- <command>`, then `job list` / `job log <name>`.
+- Long commands: `job start <name> -- <command>`, then `job list` / `job log <name>`. The hub tells you in the chat when a job ends; `job list` says whether one still runs, the end of a log doesn't.
 - GPU-heavy work: `gpu-run <command>` (one heavy GPU job at a time across all projects).
 
 ## Lessons learned

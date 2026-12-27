@@ -47,7 +47,7 @@ fn serve(mut s: TcpStream, key: &str) -> std::io::Result<()> {
         }
     }
     let path = target.strip_prefix(&format!("/{key}")).unwrap_or("");
-    let allowed = path.starts_with("/api/files/raw?") || path.starts_with("/artcraft-icon/") || path.starts_with("/artcraft/");
+    let allowed = path.starts_with("/api/files/raw?") || path.starts_with("/api/preview?") || path.starts_with("/artcraft-icon/") || path.starts_with("/artcraft/");
     if !allowed || !matches!(method.as_str(), "GET" | "HEAD") {
         return s.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
     }

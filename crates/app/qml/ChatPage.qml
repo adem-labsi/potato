@@ -145,6 +145,22 @@ RowLayout {
                             Layout.fillWidth: true
                         }
                     }
+                    // more Claude accounts, each with its own limits, working as more agents
+                    Btn {
+                        visible: Hub.admin
+                        Layout.fillWidth: true
+                        Layout.topMargin: 2
+                        ghost: true
+                        iconName: "plus"
+                        text: "Add a Claude account"
+                        tip: "Another Claude account works as one more agent: in team mode the leader shares work out among all accounts, and when one reaches its limit the next takes over."
+                        onClicked: Hub.act({ action: "claudeAccountAdd" }, r => {
+                            if (r.error)
+                                Hub.notice = r.error
+                            else
+                                Hub.agentDialog = r.id
+                        })
+                    }
                 }
             }
         }

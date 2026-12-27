@@ -68,6 +68,11 @@ gpu-run --status                                    # who has the GPU (project, 
 job start film gpu-run bash encode_all.sh           # both: a detached job that queues for the GPU
 ```
 
+When a job ends and you have not looked at it since, the hub tells you in the chat: start it, go on with other
+work or end your turn, and you are woken with its exit code and the end of its log. `job list`, `job log` and
+`job wait` say whether a job still runs; the end of a log (`tail`, `head`, `grep`) doesn't, and `tail -f` never
+ends by itself. Work you detach yourself (nohup, setsid, `&`) reports to no one, so use `job start`.
+
 Use `gpu-run` for renders, whole-film NVENC encodes and CUDA work; a test frame doesn't need it. Never stop
 processes you didn't start: `ps -eo pid,etime,args | grep <your project path>` first.
 

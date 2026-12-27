@@ -9,7 +9,9 @@ Popup {
     property var images: []
     property int index: 0
     readonly property var cur: images[index] || null
-    readonly property var app: cur ? Hub.openers(cur.name)[0] || null : null
+    /// a file of the hub; otherwise a picture by its address (what a render is at), which can only be looked at
+    readonly property bool isFile: !!cur && !cur.url
+    readonly property var app: isFile ? Hub.openers(cur.name)[0] || null : null
     property real zoom: 1 // 1 = fitted
     property real panX: 0
     property real panY: 0
@@ -97,6 +99,7 @@ Popup {
                         }
                     }
                     Btn {
+                        visible: root.isFile
                         small: true
                         ghost: true
                         focusPolicy: Qt.NoFocus
@@ -105,7 +108,7 @@ Popup {
                         tip: "Open with this computer's picture viewer"
                         onClicked: Hub.later(Hub.backend.fetch(Hub.rawPath(root.cur.root, root.cur.path), root.cur.name, true), r => r.error ? Hub.notice = r.error : Qt.openUrlExternally(r.url))
                     }
-                    Btn { small: true; ghost: true; iconOnly: true; iconName: "download"; text: "Download"; focusPolicy: Qt.NoFocus; onClicked: Hub.download(root.cur.root, root.cur.path) }
+                    Btn { visible: root.isFile; small: true; ghost: true; iconOnly: true; iconName: "download"; text: "Download"; focusPolicy: Qt.NoFocus; onClicked: Hub.download(root.cur.root, root.cur.path) }
                     Btn { ghost: true; iconOnly: true; iconName: "x"; text: "Close"; focusPolicy: Qt.NoFocus; onClicked: root.close() }
                 }
             }
@@ -124,7 +127,7 @@ Popup {
                     width: natural.width * root.fit
                     height: natural.height * root.fit
                     scale: root.zoom
-                    source: root.opened || root.visible ? (root.cur ? Hub.media(Hub.rawPath(root.cur.root, root.cur.path)) : "") : ""
+                    source: root.opened || root.visible ? (root.cur ? Hub.media(root.cur.url || Hub.rawPath(root.cur.root, root.cur.path)) : "") : ""
                     asynchronous: true
                     cache: false
                     mipmap: true

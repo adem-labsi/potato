@@ -9,6 +9,7 @@ mod connectors_list;
 mod files;
 mod http;
 mod hub;
+mod jobs;
 mod js;
 mod login;
 mod monitor;

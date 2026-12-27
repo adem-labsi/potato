@@ -286,6 +286,40 @@ fn default_agents() -> Vec<AgentConfig> {
     .collect()
 }
 
+/// More Claude accounts: agents `claude-2`, `claude-3`… of the kind claude, each signed in to an account of its
+/// own. They take part like any agent: in team mode the lead shares the work out among them, and one that hits
+/// its limit hands the chat to the next.
+fn is_claude_account(id: &str) -> bool {
+    id.strip_prefix("claude-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+fn claude_account(id: &str) -> AgentConfig {
+    let n = id.trim_start_matches("claude-");
+    AgentConfig {
+        id: id.into(),
+        kind: "claude".into(),
+        name: format!("Claude Code · account {n}"),
+        model: String::new(),
+        enabled: false,
+        connected: false,
+        connect_info: "Not signed in yet".into(),
+        last_check: None,
+        limited_until: None,
+        apps: vec![],
+        connectors: vec![],
+        extra: Map::new(),
+    }
+}
+/// Where Claude Code keeps an account's sign-in, settings and sessions. The first account uses the CLI's
+/// usual folder; the others a folder each inside it, so they live in the same volume.
+pub fn claude_dir(id: &str) -> Option<PathBuf> {
+    if !is_claude_account(id) {
+        return None;
+    }
+    let home = PathBuf::from(var("HOME").unwrap_or_else(|| "/".into()));
+    let main = var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from);
+    Some(main.join("accounts").join(id))
+}
+
 /// Saved settings over the defaults, without the chat fields of the single-user version.
 fn merge_agent(def: AgentConfig, saved: &Value) -> AgentConfig {
     let mut v = serde_json::to_value(&def).unwrap_or_default();
@@ -504,6 +538,11 @@ impl Hub {
             }
             agents.insert(def.id.clone(), merge_agent(def, s));
         }
+        for (id, s) in saved["agents"].as_object().into_iter().flatten() {
+            if is_claude_account(id) && !agents.contains_key(id) {
+                agents.insert(id.clone(), merge_agent(claude_account(id), s));
+            }
+        }
         let all = |v: Vec<&str>| v.into_iter().map(String::from).collect::<Vec<_>>();
         let apps = known(&saved["apps"], app_ids()).unwrap_or_else(|| all(app_ids()));
         let connectors = known(&saved["connectors"], connector_ids()).unwrap_or_else(|| all(connector_ids()));
@@ -589,8 +628,56 @@ impl Hub {
                 drop(g);
                 self.resume_ready();
                 self.watch();
+                self.watch_jobs();
             }
         });
+    }
+
+    /// Tells agents about their jobs (`job start`) that ended while they weren't looking: nothing else would,
+    /// and an agent that ended its turn to wait for one would wait for ever.
+    fn watch_jobs(&'static self) {
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        static TICK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if TICK.fetch_add(1, Ordering::Relaxed) % 3 != 0 || BUSY.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let users: Vec<String> = lock(&self.inner).chats.keys().cloned().collect();
+        tokio::task::spawn_blocking(move || {
+            for user in users {
+                for p in projects::list(&user) {
+                    let dir = projects::dir(&user, &p).join(".agent-hub/jobs");
+                    if !dir.is_dir() {
+                        continue;
+                    }
+                    for e in crate::jobs::ended(&dir, &user, if p.personal { "" } else { &p.id }) {
+                        self.job_ended(&user, &p, e);
+                    }
+                }
+            }
+            BUSY.store(false, Ordering::Release);
+        });
+    }
+    fn job_ended(&'static self, user: &str, project: &Project, e: crate::jobs::Ended) {
+        let mut g = lock(&self.inner);
+        let k = key(user, &project.id, &e.agent);
+        let age = e.at.elapsed().unwrap_or_default();
+        let chat = g.chats.get(user).and_then(|c| c.get(&chat_key(&project.id, &e.agent)));
+        // a chat that was cleared or an agent that is gone has nothing waiting for the job; old news is no news
+        if age > Duration::from_secs(86_400) || chat.is_none_or(|c| c.messages.is_empty()) || g.agent(&e.agent).is_err() {
+            return e.done();
+        }
+        // a moment for the agent's own `job wait` to see it first. While the agent works it may still look at
+        // the job itself: it is told once it is free
+        let waiting = g.busy.contains(&k) || chat.is_some_and(|c| c.resume.is_some()) || !g.agent(&e.agent).is_ok_and(available);
+        if age < Duration::from_secs(4) || waiting {
+            return;
+        }
+        let text = e.note(user);
+        e.done();
+        let reply = g.claim(&k, &text, &[], Some("Agent Hub".into()));
+        let plan = g.conv(user, &k.1, &k.2).options.mode == "plan";
+        self.user_changed(&mut g, user);
+        tokio::spawn(self.turn(k, text, vec![], project.clone(), reply, plan));
     }
 
     /// Looks at what the agents' programs are doing: renders with their progress, and the output of commands
@@ -622,7 +709,7 @@ impl Hub {
             (roots, outs)
         };
         tokio::task::spawn_blocking(move || {
-            let procs: Vec<(Key, Vec<Value>)> = roots.iter().map(|(k, pid)| (k.clone(), crate::monitor::scan(*pid))).collect();
+            let procs: Vec<(Key, Vec<Value>)> = crate::monitor::scan(&roots);
             let tails: Vec<(Out, String, Option<Value>)> = outs
                 .into_iter()
                 .filter_map(|o| {
@@ -850,6 +937,10 @@ impl Hub {
                 v["task"] = json!(c.and_then(|c| c.title.as_deref()).unwrap_or("Task"));
             }
             v["sessionId"] = json!(c.and_then(|c| c.session_id.as_ref()));
+            if a.kind == "claude" {
+                v["hasToken"] = self.has_token(&g, base(id)).into();
+                v["account"] = is_claude_account(base(id)).into();
+            }
             v["busy"] = k.as_ref().is_some_and(|k| g.busy.contains(k)).into();
             v["activity"] = json!(k.as_ref().and_then(|k| g.running.get(k)).map(|r| &r.act));
             agents.insert(id.clone(), v);
@@ -892,6 +983,76 @@ impl Hub {
     pub fn env(&self) -> Env {
         lock(&self.inner).secrets.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()
     }
+    /// The settings an agent's programs get: for another Claude account its own folder and token instead of
+    /// the first account's.
+    pub fn env_for(&self, id: &str) -> Env {
+        let mut env = self.env();
+        if let Some(dir) = claude_dir(base(id)) {
+            env.retain(|(k, _)| !SECRET_KEYS.contains(&k.as_str()));
+            let g = lock(&self.inner);
+            let own = g.secrets.get("accounts").and_then(|a| a.get(base(id))).and_then(Value::as_object);
+            env.extend(own.into_iter().flatten().filter(|(k, _)| SECRET_KEYS.contains(&k.as_str())).filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))));
+            let _ = fs::create_dir_all(&dir);
+            skills::link_all(&dir.join("skills"), &skills::names());
+            env.push(("CLAUDE_CONFIG_DIR".into(), dir.to_string_lossy().into_owned()));
+        }
+        env
+    }
+    fn has_token(&self, g: &Inner, id: &str) -> bool {
+        let set = |v: Option<&Value>| v.and_then(Value::as_str).is_some_and(|t| !t.is_empty());
+        if is_claude_account(id) {
+            let own = g.secrets.get("accounts").and_then(|a| a.get(id));
+            SECRET_KEYS.iter().any(|k| set(own.and_then(|o| o.get(*k))))
+        } else {
+            SECRET_KEYS.iter().any(|k| set(g.secrets.get(*k)))
+        }
+    }
+
+    /// Adds a Claude account, signed out and disabled, at the end of the order.
+    pub fn add_claude_account(&self) -> Res<String> {
+        let mut g = lock(&self.inner);
+        let n = (2..).find(|n| !g.data.agents.contains_key(&format!("claude-{n}"))).unwrap_or(2);
+        let id = format!("claude-{n}");
+        let mut a = claude_account(&id);
+        (a.apps, a.connectors) = (g.data.apps.clone(), g.data.connectors.clone());
+        g.data.agents.insert(id.clone(), a);
+        g.data.order.push(id.clone());
+        self.changed_in(&mut g);
+        Ok(id)
+    }
+    /// Removes a Claude account added with add_claude_account, with its sign-in. Its chats stay on disk.
+    pub fn remove_claude_account(&self, id: &str) -> Res<()> {
+        if !is_claude_account(id) {
+            return Err("Only an added Claude account can be removed.".into());
+        }
+        let mut g = lock(&self.inner);
+        if g.busy.iter().any(|k| base(&k.2) == id) {
+            return Err("This account is working. Stop it first.".into());
+        }
+        g.data.agents.shift_remove(id).ok_or("No such account")?;
+        g.data.order.retain(|o| o != id);
+        if let Some(a) = g.secrets.get_mut("accounts").and_then(Value::as_object_mut) {
+            a.remove(id);
+        }
+        write_atomic(&cfg().data.join("secrets.json"), &pretty(&g.secrets), 0o600).map_err(|e| format!("Could not save: {e}"))?;
+        self.changed_in(&mut g);
+        drop(g);
+        if let Some(dir) = claude_dir(id) {
+            let _ = fs::remove_dir_all(dir);
+        }
+        Ok(())
+    }
+    /// A name of the admin's choosing, to tell the accounts apart.
+    pub fn rename_agent(&self, id: &str, name: &str) -> Res<()> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 60 {
+            return Err("Give a name of 1 to 60 characters.".into());
+        }
+        self.edit(|g| {
+            g.agent_mut(id)?.name = name.into();
+            Ok(())
+        })
+    }
     pub fn kind(&self, id: &str) -> Res<String> {
         Ok(lock(&self.inner).agent(id)?.kind.clone())
     }
@@ -899,16 +1060,32 @@ impl Hub {
     // ------------------------------------------------------------ admin: agent setup
     pub fn save_secrets(&self, body: &Value) -> Res<()> {
         let mut g = lock(&self.inner);
+        let id = body["id"].as_str().filter(|i| !i.is_empty()).unwrap_or("claude").to_string();
+        g.agent(&id)?;
+        // another account's token is its own, and never one of the hub's settings
+        let place = if is_claude_account(&id) {
+            let all = g.secrets.entry("accounts").or_insert_with(|| json!({}));
+            if !all.is_object() {
+                *all = json!({});
+            }
+            let own = all.as_object_mut().expect("object").entry(id.clone()).or_insert_with(|| json!({}));
+            if !own.is_object() {
+                *own = json!({});
+            }
+            own.as_object_mut().expect("object")
+        } else {
+            &mut g.secrets
+        };
         for k in SECRET_KEYS {
             let Some(v) = body[k].as_str() else { continue };
             if v.trim().is_empty() {
-                g.secrets.shift_remove(k);
+                place.shift_remove(k);
             } else {
-                g.secrets.insert(k.into(), v.trim().into());
+                place.insert(k.into(), v.trim().into());
             }
         }
         write_atomic(&cfg().data.join("secrets.json"), &pretty(&g.secrets), 0o600).map_err(|e| format!("Could not save: {e}"))?;
-        let a = g.agent_mut("claude")?;
+        let a = g.agent_mut(&id)?;
         a.connected = false;
         a.connect_info = "Credentials changed, test the connection again".into();
         self.changed_in(&mut g);
@@ -925,7 +1102,7 @@ impl Hub {
             r
         };
         skills::sync_global();
-        let (ok, info) = runners::check(&kind, &model, &self.env()).await;
+        let (ok, info) = runners::check(&kind, &model, &self.env_for(id)).await;
         let mut g = lock(&self.inner);
         let a = g.agent_mut(id)?;
         a.connected = ok;
@@ -1410,7 +1587,7 @@ impl Hub {
     pub fn command_place(&self, user: &str, id: &str) -> Res<(String, PathBuf, Env)> {
         let project = selected(user)?;
         let kind = self.kind(id)?;
-        Ok((kind, projects::dir(user, &project), self.env()))
+        Ok((kind, projects::dir(user, &project), self.env_for(id)))
     }
     pub fn past_chats(&self, user: &str, id: &str) -> Res<Value> {
         let project = selected(user)?.id;
@@ -1758,7 +1935,7 @@ impl Hub {
         let s = |p: &Path| p.to_string_lossy().into_owned();
         let (cwd, scratch) = (s(&cwd), s(&scratch));
         let own = |x: &str| if project.personal { String::new() } else { x.to_string() };
-        let mut env = self.env();
+        let mut env = self.env_for(&a.id);
         env.extend(
             [
                 (if a.kind == "opencode" { "OPENCODE_CONFIG" } else { "AGENT_HUB_MCP_CONFIG" }, s(&mcp)),
@@ -2412,6 +2589,7 @@ fn toolbox_lines() -> Vec<String> {
     }
     if on_path("job") {
         v.push("- Anything that runs longer than a few minutes (renders, encodes, downloads): start it with `job start <name> -- <command>`. It keeps running after your turn and logs in the project: `job list`, `job log <name>`, `job wait <name>`, `job stop <name>`. Make long jobs restartable (skip outputs that already exist).".into());
+        v.push("- When a job ends and you have not looked at it since, the hub tells you in this chat. So don't sit waiting for a long job: go on with other work, or end your turn and say that you will be told. Whether something still runs is what `job list` or `job wait` say (running, or the exit code), never the end of a log: `tail`, `head` and `grep` on a log can't tell a finished job from a quiet one. Never wait with `tail -f` (it doesn't end when the job does), and don't detach long work yourself with nohup, setsid or `&`: nothing reports back when that ends.".into());
     }
     if on_path("gpu-run") {
         v.push("- The GPU is shared by every project and agent: run GPU-heavy work (renders, NVENC encodes of a whole film, CUDA) as `gpu-run <command>`, which lets one such job run at a time; `gpu-run --status` shows who has it. Never stop processes that aren't yours.".into());
@@ -2479,6 +2657,16 @@ fn team_preamble(g: &Inner, user: &str, a: &AgentConfig, role: Role, project: &P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_accounts() {
+        assert!(is_claude_account("claude-2") && is_claude_account("claude-12"));
+        assert!(!is_claude_account("claude") && !is_claude_account("claude-") && !is_claude_account("claude-x") && !is_claude_account("claude~ab"));
+        assert!(claude_dir("claude").is_none());
+        assert!(claude_dir("claude-3").unwrap().ends_with("accounts/claude-3"));
+        let a = merge_agent(claude_account("claude-3"), &json!({"name": "Work account", "enabled": true, "kind": "opencode"}));
+        assert_eq!((a.name.as_str(), a.kind.as_str(), a.enabled), ("Work account", "claude", true));
+    }
 
     #[test]
     fn old_state_is_kept() {
