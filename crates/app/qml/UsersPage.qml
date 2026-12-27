@@ -60,7 +60,7 @@ Flickable {
                 implicitHeight: 54
                 radius: 5
                 color: Theme.card
-                border.color: "#3a3a3a"
+                border.color: Theme.muted
                 Column {
                     id: words
                     x: 14

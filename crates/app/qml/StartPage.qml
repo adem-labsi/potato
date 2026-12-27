@@ -56,7 +56,7 @@ Item {
         height: problem.implicitHeight + 48
         radius: 6
         color: Theme.card
-        border.color: "#3a3a3a"
+        border.color: Theme.muted
         ColumnLayout {
             id: problem
             x: 24
@@ -99,7 +99,7 @@ Item {
         height: form.implicitHeight + 48
         radius: 6
         color: Theme.card
-        border.color: "#3a3a3a"
+        border.color: Theme.muted
         ColumnLayout {
             id: form
             x: 24

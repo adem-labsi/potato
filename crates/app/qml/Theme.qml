@@ -1,21 +1,21 @@
-// Colours and sizes of Agent Hub: neutral charcoal chrome, small radii, ArtCraft blue for actions.
+// Colours and sizes of Agent Hub: near-black chrome, small radii, ArtCraft blue for actions.
 pragma Singleton
 import QtQuick
 import AgentHub
 
 QtObject {
-    readonly property color bg: "#1b1b1b"
-    readonly property color surface: "#242424"
-    readonly property color card: "#2d2d2d"
-    readonly property color raised: "#3d3d3d"
-    readonly property color muted: "#3a3a3a"
-    readonly property color strip: "#383838"
-    readonly property color tabActive: "#545454"
-    readonly property color input: "#161616"
-    readonly property color line: "#2f2f2f"
-    readonly property color lineStrong: "#4a4a4a"
-    readonly property color dialogLine: "#555555"
-    readonly property color dialogHead: "#4b4b4b"
+    readonly property color bg: "#050505"
+    readonly property color surface: "#0a0a0a"
+    readonly property color card: "#101010"
+    readonly property color raised: "#1c1c1c"
+    readonly property color muted: "#191919"
+    readonly property color strip: "#161616"
+    readonly property color tabActive: "#2a2a2a"
+    readonly property color input: "#000000"
+    readonly property color line: "#171717"
+    readonly property color lineStrong: "#262626"
+    readonly property color dialogLine: "#2e2e2e"
+    readonly property color dialogHead: "#202020"
 
     readonly property color fg: "#ededed"
     readonly property color fg2: "#c9c9c9"
@@ -31,8 +31,8 @@ QtObject {
     readonly property color danger: "#e5534b"
     readonly property color relay: "#b39dfa"
     readonly property color ring: "#8fb3ff"
-    readonly property color userBubble: "#2c3d63"
-    readonly property color relayBubble: "#3a3157"
+    readonly property color userBubble: "#172240"
+    readonly property color relayBubble: "#211c33"
     readonly property color error: "#fca5a5"
     // parts of an agent's reply, each with its colour and a label
     readonly property color finalTone: "#3ecf8e"

@@ -46,7 +46,7 @@ Popup {
     focus: true
     padding: 0
     closePolicy: Popup.CloseOnEscape
-    background: Rectangle { color: "#f70e0e0e" }
+    background: Rectangle { color: "#f7030303" }
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180 } }
     contentItem: FocusScope {
         focus: true
@@ -166,7 +166,7 @@ Popup {
                     anchors.verticalCenter: parent.verticalCenter
                     Accessible.name: text
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
-                    background: Rectangle { radius: 22; color: nav.hovered ? Theme.muted : "#d9242424"; border.color: Theme.lineStrong }
+                    background: Rectangle { radius: 22; color: nav.hovered ? Theme.muted : "#d90a0a0a"; border.color: Theme.lineStrong }
                     contentItem: Item { Icon { anchors.centerIn: parent; name: nav.iconName; size: 18 } }
                 }
                 Nav { x: 12; iconName: "left"; text: "Previous picture"; onClicked: root.step(-1) }
