@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-# bl script.py [args...]  -> run a script in headless Blender, factory settings, at most $BL_THREADS CPU
-# threads (default 4: two unbounded Blender workers held the laptop CPU at 97-100 °C; BL_THREADS=0 = all cores).
+# bl [scene.blend] script.py [args...]  -> run a script in headless Blender, factory settings, at most $BL_THREADS
+# CPU threads (default 4: two unbounded Blender workers held the laptop CPU at 97-100 °C; BL_THREADS=0 = all cores).
+# With a .blend first, Blender opens it before the script runs: the way to change a saved scene in place
+# (end the script with bx.save_scene(), which keeps a backup copy in versions/ first).
+blend=()
+case "${1:-}" in
+*.blend) [ -f "$1" ] || { echo "bl: no such file: $1" >&2; exit 1; }; blend=("$(realpath "$1")"); shift ;;
+esac
+[ -n "${1:-}" ] || { echo "usage: bl [scene.blend] script.py [args...]" >&2; exit 2; }
 s=$(realpath "$1"); shift
-exec "${BLENDER_BIN:-blender}" -b -t "${BL_THREADS:-4}" --factory-startup --python-exit-code 1 --python "$s" -- "$@"
+exec "${BLENDER_BIN:-blender}" -b "${blend[@]}" -t "${BL_THREADS:-4}" --factory-startup --python-exit-code 1 --python "$s" -- "$@"

@@ -14,8 +14,12 @@ project-workflow skill explains the method; this file holds what is specific to 
   `⚠ CORRECTION (YYYY-MM-DD): «the user's words» → what it overrides`.)
 
 ## Paths and commands
-- Deliverables go in `out/`, versioned (`<name>_v01.<ext>`). Scripts that make them live next to their outputs
-  and are committed; large media stay out of git (`.gitignore`).
+- Folders (project-workflow skill, "Folders"): `sources/` = the files the user opens and edits (.blend, .fcproj,
+  .ecproj, .scraft, .psd, .svg, .docx…) plus `sources/media/` with every file they use, by relative path, so the
+  folder opens complete after a download; `out/` = versioned deliverables only (`<name>_v01.<ext>`);
+  `scripts/` = all code; `work/` = frames, tests and anything that can be made again; `backups/` = earlier
+  copies of sources. Check with `python3 $AGENT_HUB_SKILLS/project-workflow/scripts/sources_check.py sources`
+  before each delivery.
 - Long commands: `job start <name> -- <command>`, then `job list` / `job log <name>`. The hub tells you in the chat when a job ends; `job list` says whether one still runs, the end of a log doesn't.
 - GPU-heavy work: `gpu-run <command>` (one heavy GPU job at a time across all projects).
 

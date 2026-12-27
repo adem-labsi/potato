@@ -176,8 +176,14 @@ fn why(r: &ProcOut, fallback: &str) -> String {
     if s.trim().is_empty() { fallback.into() } else { s.trim().into() }
 }
 
-const EXCLUDES: &[&str] =
-    &[".agent-hub/", ".agents/skills/", ".agents/mcp.json", ".claude/skills/", ".opencode/skills/", ".codex/skills/"];
+/// Never committed: the hub's own files, and the project folders that can be made again (`work/`) or only hold
+/// copies (`backups/`) - project-workflow, "Folders".
+const EXCLUDES: &[&str] = &[
+    ".agent-hub/", ".agents/skills/", ".agents/mcp.json", ".claude/skills/", ".opencode/skills/", ".codex/skills/", "/work/", "/backups/",
+];
+/// The folders every project has (project-workflow, "Folders"): sources the user edits with their media,
+/// deliverables, code and what can be made again.
+const FOLDERS: &[&str] = &["sources/media", "out", "scripts", "work"];
 
 fn add_excludes(dir: &Path) -> std::io::Result<()> {
     if !dir.join(".git").exists() {
@@ -320,6 +326,9 @@ fn seed_notes(dir: &Path, name: &str, description: &str) -> Vec<&'static str> {
     let agents = t.replace("{{name}}", name).replace("{{description}}", description);
     if fs::write(dir.join("AGENTS.md"), agents).is_err() || fs::write(dir.join("CLAUDE.md"), "@AGENTS.md\n").is_err() {
         return vec![];
+    }
+    for f in FOLDERS {
+        let _ = fs::create_dir_all(dir.join(f));
     }
     vec!["AGENTS.md", "CLAUDE.md"]
 }

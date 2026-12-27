@@ -33,6 +33,11 @@ Allow it on all sites when the browser asks (Zen: also under the add-on's *Permi
 `browser_close_tab`, `browser_snapshot` (page text with `[e12]` refs), `browser_click`, `browser_type`,
 `browser_press`, `browser_scroll`, `browser_screenshot`, `browser_eval`, `browser_wait`.
 
+Your own font stays yours: if Zen/Firefox forces your font on every page ("Allow pages to choose their own
+fonts" off), screenshots and `browser_eval` switch the site's fonts back on while the agent looks, and your
+setting returns 8 seconds after its last look (the tabs you have open show the site's fonts for that moment).
+Chromium browsers can't force a font, so pages there always use their own.
+
 Limits: clicks and keys are page events, not real mouse and keyboard input, so a few sites ignore them;
 frames inside a page aren't read; `browser_eval` on a site with a strict content security policy works in
 Brave (through its debugger, which shows a notice bar while it runs) but not in Zen. Browser pages such as

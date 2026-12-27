@@ -2553,8 +2553,11 @@ fn preamble(g: &Inner, user: &str, a: &AgentConfig, role: Role, project: &Projec
     v.push("When you create or change files, give their full paths in your reply: the hub turns them into view/download links.".into());
 
     let apps = artcraft::installed(&g.data.apps);
+    if !apps.is_empty() || cfg().blender_mcp.is_some() {
+        v.extend(source_files(user));
+    }
     if !apps.is_empty() {
-        v.extend([String::new(), "ArtCraft apps (shared MCP servers named after each app; prefer them over hand-written scripts for these jobs):".into()]);
+        v.extend([String::new(), "ArtCraft apps (shared MCP servers named after each app; use them, not hand-written scripts, for these jobs, and save each app's own project file):".into()]);
         v.extend(apps.iter().map(|x| format!("- {}: {}", x.id, x.purpose)));
         v.push(format!("They run headless and only reach {home}. Always pass absolute paths. Check your work with the app's inspect/render tools before you report it done."));
     }
@@ -2565,16 +2568,32 @@ fn preamble(g: &Inner, user: &str, a: &AgentConfig, role: Role, project: &Projec
         v.push(format!("Download what they generate into {home} so the user and the ArtCraft apps can use it."));
     }
     if cfg().blender_mcp.is_some() {
-        v.extend([String::new(), "Blender (MCP server named blender; shared by every agent): use its blender_run_python / blender_run_script / blender_render tools for 3D scenes, models, animation and rendering. Blender runs headless with --factory-startup; use absolute paths inside your allowed folders and the blender-learning skill's helpers when useful.".into()]);
+        v.extend([String::new(), "Blender (MCP server named blender; shared by every agent): use its blender_run_python / blender_run_script / blender_render tools for 3D scenes, models, animation and rendering. Every scene is saved as a .blend in the project (e.g. sources/scenes/shot07.blend), and that file is the work: open it, change it with a few lines of bpy, save it. Blender runs headless with --factory-startup; use absolute paths inside your allowed folders and the blender-learning skill's helpers when useful.".into()]);
         if on_path("bl") {
-            v.push("Keep the shared MCP server for short jobs. Render shots and films with your own headless Blender instead: `bl script.py args…` (factory settings, thread cap), started with `job start` and wrapped in `gpu-run`; enable the GPU in every script, because --factory-startup forgets it.".into());
+            v.push("Keep the shared MCP server for short jobs. Change a saved scene with your own headless Blender: `bl sources/scenes/shot07.blend scripts/edit_shot07.py` opens the file, runs the few lines in the script and those save it (bx.save_scene() keeps a backup copy and gathers outside media into sources/media/). Render shots and films from the saved .blend (film-pipeline's render_frames.py --blend …), started with `job start` and wrapped in `gpu-run`; enable the GPU in every script, because --factory-startup forgets it.".into());
         }
     }
     if cfg().browser_mcp.is_some() {
-        v.extend([String::new(), "The user's own browsers (MCP server named browser): when the user wants something done in their browser, on a site they are signed in to, or a page only their browser can open, use browser_list, then browser_snapshot / browser_click / browser_type / browser_screenshot. Zen and Brave connect through the Agent Hub extension; if none is connected, tell the user to open the extension's popup and pair it. These are the user's real accounts: never buy, post, send, delete or change settings unless they asked for exactly that.".into()]);
+        v.extend([String::new(), "The user's own browsers (MCP server named browser): when the user wants something done in their browser, on a site they are signed in to, or a page only their browser can open, use browser_list, then browser_snapshot / browser_click / browser_type / browser_screenshot. Zen and Brave connect through the Agent Hub extension; if none is connected, tell the user to open the extension's popup and pair it. These are the user's real accounts: never buy, post, send, delete or change settings unless they asked for exactly that. The user may force their own font on every page; browser_screenshot and browser_eval switch the site's own fonts back on for a few seconds, so judge typography and layout from those, not from what the user describes seeing.".into()]);
     }
     v.extend(skills::preamble());
     v.join("\n")
+}
+
+/// The user edits the work by hand in Blender and the ArtCraft apps: what lives in their files, not in code.
+fn source_files(user: &str) -> Vec<String> {
+    vec![
+        String::new(),
+        format!("Source files ({user} opens and edits the work by hand, so it must live in files Blender and the ArtCraft apps open, never only in code):"),
+        "- Every piece of work is a file of the app made for it, and that file is the source: a .blend for 3D, animation and Blender edits; a FilmCraft .fcproj for video edits; an EffectCraft .ecproj for titles and motion graphics; a SoundCraft .scraft for music edits and mixes; a PhotoCraft .psd with named layers for images; VectorCraft .svg for logos and vector art; WordCraft .docx, GridCraft .xlsx, DeckCraft .pptx and DesignCraft layouts for documents. MP4s, PNGs, WAVs and PDFs are exports of those files, made from them again after every change.".into(),
+        "- Build and change the work in those files: through the app's MCP tools, or with a few lines of bpy that open the saved .blend, change it and save it. A script that builds a whole scene, edit or picture from nothing is not a source: don't keep the work in one, and don't make final output with one (ffmpeg or Python assembling a film, titles drawn by code, a scene rebuilt on every run). If something can only be done in code, do it in code once and save the result into the app's file.".into(),
+        "- Make the files easy to edit by hand: clear names for objects, collections, materials, layers, tracks, clips and markers; real keyframes, not drivers, handlers or expressions that only work while a script runs; modifiers and node setups left live, not applied; images, footage and sound next to the file with relative paths; one file per shot or piece, and the edit that brings them together in FilmCraft or Blender's video editor.".into(),
+        "- Python is for what the apps can't do: analysis (beats, timings, QA), batch exports and renders of the saved files, and short edits of a file. Keep it short and never the only copy of anything. When a skill's kit draws its look in Python, render its parts (background, overlays, text) as separate clips and put them together in a FilmCraft or EffectCraft project, with the text kept editable there.".into(),
+        "- Folders, the same in every project (project-workflow skill, \"Folders\"): sources/ for those files (sources/scenes, edit, titles, sound, images, docs) and sources/media/ for every image, texture, footage, sound, font and rendered clip they use; out/ for deliverables only (versioned exports); scripts/ for all code; work/ for frames, tests and anything that can be made again; backups/ for earlier copies of sources. Notes stay at the top.".into(),
+        "- The sources folder must open complete on its own when it is downloaded: every file a source uses lies inside sources/media/ and is reached by a relative path, never in out/, work/, uploads, the cache or another project. Copy material into sources/media/ before you use it; encode rendered shots and titles into sources/media/ for the edit. bx.save_scene() does this for .blend files; before you report work done, run `python3 $AGENT_HUB_SKILLS/project-workflow/scripts/sources_check.py sources` (--fix copies outside files in and relinks them) until it finds nothing missing.".into(),
+        format!("- {user} may have changed a file by hand since you last saved it: open it and work from what is in it now, keep their changes, and never write a file over them from a script or an older copy. Before a big change keep a backup copy (project-workflow skill)."),
+        "- When you report work, give the path of each source file next to its exports.".into(),
+    ]
 }
 
 /// What every sandbox has installed, and how agents share downloads, long jobs and the GPU. Only what this hub

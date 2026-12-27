@@ -120,6 +120,128 @@ def render_frames(dirpath, prefix='f_'):
     bpy.ops.render.render(animation=True)
 
 
+def sources_root(path):
+    """The project's sources folder a file belongs to: the nearest folder up named 'sources', else its own folder."""
+    d = os.path.dirname(os.path.abspath(path))
+    while True:
+        if os.path.basename(d) == 'sources':
+            return d
+        up = os.path.dirname(d)
+        if up == d:
+            return os.path.dirname(os.path.abspath(path))
+        d = up
+
+
+def _media_refs():
+    """(datablock, attribute, kind) for every file the open .blend uses."""
+    refs = []
+    for coll, kind in ((bpy.data.images, 'images'), (bpy.data.movieclips, 'footage'), (bpy.data.sounds, 'sound'),
+                       (bpy.data.fonts, 'fonts'), (bpy.data.libraries, 'linked'), (bpy.data.cache_files, 'caches'),
+                       (getattr(bpy.data, 'volumes', []), 'volumes')):
+        for d in coll:
+            if getattr(d, 'packed_file', None) or not getattr(d, 'filepath', '') or d.filepath.startswith('<'):
+                continue
+            refs.append((d, 'filepath', kind))
+    for sc in bpy.data.scenes:
+        ed = sc.sequence_editor
+        if ed is None:
+            continue
+        # Blender 5.x calls them strips; 4.x sequences
+        strips = ed.strips_all if hasattr(ed, 'strips_all') else ed.sequences_all
+        for st in strips:
+            if st.type == 'MOVIE' and st.filepath:
+                refs.append((st, 'filepath', 'footage'))
+            elif st.type == 'IMAGE' and st.directory:
+                refs.append((st, 'directory', 'images'))
+    return refs
+
+
+def collect_media(root=None):
+    """Make the .blend open complete wherever its sources folder is copied: every image, clip, sound, font, linked
+    .blend and cache it uses from outside `root` (default: its sources folder) is copied into root/media/<kind>/
+    and relinked with a relative path. Images that exist only in memory (generated, baked) are packed.
+    Returns (copied, missing): missing are files that exist nowhere; fix those by hand or in the scene."""
+    import shutil
+    root = os.path.abspath(root or sources_root(bpy.data.filepath))
+    copied, missing = [], []
+    for img in bpy.data.images:
+        if img.source == 'GENERATED' or (not img.filepath and img.has_data and not img.packed_file):
+            if img.has_data and img.type == 'IMAGE':
+                img.pack()
+    for d, attr, kind in _media_refs():
+        src = os.path.normpath(bpy.path.abspath(getattr(d, attr), library=getattr(d, 'library', None)))
+        inside = (src + os.sep).startswith(root + os.sep)
+        is_dir = attr == 'directory' or getattr(d, 'source', '') == 'SEQUENCE' or getattr(d, 'source', '') == 'TILED'
+        if inside and os.path.exists(src if not is_dir else os.path.dirname(src) if not os.path.isdir(src) else src):
+            continue
+        if not os.path.exists(src) and not (is_dir and os.path.isdir(os.path.dirname(src))):
+            missing.append(f'{kind}: {getattr(d, "name", "?")} -> {src}')
+            continue
+        dest_dir = os.path.join(root, 'media', kind)
+        os.makedirs(dest_dir, exist_ok=True)
+        if is_dir:
+            # image sequences and VSE image strips: the whole folder of frames goes along
+            folder = src if os.path.isdir(src) else os.path.dirname(src)
+            dest = os.path.join(dest_dir, os.path.basename(folder.rstrip(os.sep)))
+            if not os.path.exists(dest):
+                shutil.copytree(folder, dest)
+            new = dest + os.sep if attr == 'directory' else os.path.join(dest, os.path.basename(src))
+        else:
+            new = os.path.join(dest_dir, os.path.basename(src))
+            if os.path.exists(new) and os.path.getsize(new) != os.path.getsize(src):
+                stem, ext = os.path.splitext(new)
+                new = f'{stem}_{abs(hash(src)) % 10000:04d}{ext}'
+            if not os.path.exists(new):
+                shutil.copy2(src, new)
+        setattr(d, attr, bpy.path.relpath(new) if bpy.data.filepath else new)
+        copied.append(f'{kind}: {src} -> {os.path.relpath(new, root)}')
+    return copied, missing
+
+
+def save_scene(path=None, keep=10, collect=True):
+    """Save the scene in place: the .blend stays the one file the user opens and edits by hand.
+
+    - The file as it was goes to the project's backups/ folder first (the newest `keep` copies stay), so the
+      sources folder holds only the working files.
+    - collect=True: every image, clip, sound, font and linked .blend from outside the sources folder is copied
+      into sources/media/ and relinked (collect_media), and all paths are saved relative: the sources folder
+      opens complete on another computer. Missing files are printed as warnings.
+    With no path, saves the file that was opened (`bl sources/scenes/shot07.blend edit.py`).
+    """
+    import glob
+    import shutil
+    import time
+    path = P(path) if path else bpy.data.filepath
+    if not path:
+        raise RuntimeError("save_scene: this scene has no file yet; give a path, e.g. save_scene('sources/scenes/shot07.blend')")
+    folder, name = os.path.split(path)
+    base = os.path.splitext(name)[0]
+    os.makedirs(folder, exist_ok=True)
+    if os.path.exists(path):
+        root = sources_root(path)
+        project = os.environ.get('AGENT_HUB_PROJECT_DIR') or (os.path.dirname(root) if os.path.basename(root) == 'sources' else '')
+        rel = os.path.relpath(folder, project) if project and (folder + os.sep).startswith(project + os.sep) else ''
+        versions = os.path.join(project, 'backups', rel) if rel else os.path.join(folder, 'versions')
+        os.makedirs(versions, exist_ok=True)
+        shutil.copy2(path, os.path.join(versions, f'{base}_{time.strftime("%Y%m%d-%H%M%S")}.blend'))
+        old = sorted(glob.glob(os.path.join(versions, f'{base}_2*.blend')))
+        for f in old[:-keep] if keep else []:
+            os.remove(f)
+    # backups/ replaces Blender's own .blend1 copies
+    bpy.context.preferences.filepaths.save_version = 0
+    # saved once first, so relative paths have a place to be relative to
+    if bpy.data.filepath != path:
+        bpy.ops.wm.save_as_mainfile(filepath=path, relative_remap=True)
+    if collect:
+        copied, missing = collect_media(sources_root(path))
+        for c in copied:
+            print('collected', c)
+        for m in missing:
+            print('WARNING missing', m)
+    bpy.ops.wm.save_as_mainfile(filepath=path, relative_remap=True)
+    return path
+
+
 def save_versioned(path):
     """Never overwrite a .blend: writes name_v001.blend, name_v002.blend, ..."""
     path = P(path)

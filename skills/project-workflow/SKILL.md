@@ -32,6 +32,40 @@ wrong first in them. They apply to any project: films, documents, decks, sites, 
 Templates for each are in `templates/` next to this file. Write the notes as you go, not at the end: a
 session can stop at any time (limits, resets), and the next agent only knows what is written down.
 
+## 2b. Folders: sources, deliverables, scripts
+
+Every project uses the same layout, so the user always knows where to look and can download the sources alone:
+
+```
+sources/              what the user opens and edits; download it alone and it opens complete
+  scenes/   *.blend           3D, animation, Blender video edits
+  edit/     *.fcproj          FilmCraft edits
+  titles/   *.ecproj          EffectCraft titles and motion graphics
+  sound/    *.scraft          SoundCraft music edits and mixes
+  images/   *.psd *.svg       PhotoCraft and VectorCraft
+  docs/     *.docx *.xlsx *.pptx, DesignCraft layouts
+  media/    every image, texture, footage, sound, font and rendered clip the sources use (by kind)
+out/                  deliverables only: versioned exports (film_v07.mp4, poster_v03.png, report_v02.pdf)
+scripts/              all code: short bpy edits, analysis, render and export commands
+work/                 what can be made again: frames, test renders, contact sheets, caches, old outputs
+backups/              earlier copies of the sources (bx.save_scene and sources_check --fix put them here)
+README.md AGENTS.md PLAN.md HANDOFF.md   the notes; team/<agent>/STATUS.md for each agent
+```
+
+- **The sources folder is self-contained.** Every file a source uses lies inside `sources/` (in `media/`) and
+  is reached by a relative path: no links to `out/`, `work/`, uploads, the cache or other projects. A clip the
+  edit uses (a rendered shot, a title) is encoded into `sources/media/` (e.g. `media/shots/shot07.mov`), while
+  the raw frames stay in `work/`. Uploaded or downloaded material is copied into `sources/media/` before a
+  source uses it.
+- `bx.save_scene()` gathers a .blend's outside media into `sources/media/` by itself. Before every delivery,
+  and whenever you add media to a FilmCraft, EffectCraft or SoundCraft project, run
+  `python3 $AGENT_HUB_SKILLS/project-workflow/scripts/sources_check.py sources`: it lists every missing or outside file;
+  `--fix` copies outside files in and relinks them. Deliver only when it says all media is inside and found.
+- Deliverables in `out/` are exports only: never something a source points at.
+- Code goes in `scripts/`, never next to the sources or deliverables. Notes stay at the top.
+- A project that started before this layout: move things into it when you next work on it, fix the links with
+  `sources_check.py --fix`, and write the new map in `README.md`.
+
 ## 3. Brief first
 
 - Turn every brief into text before you plan: `python3 scripts/brief_text.py <file.docx|pptx|pdf|xlsx>…`
@@ -56,14 +90,17 @@ session can stop at any time (limits, resets), and the next agent only knows wha
 
 ## 5. Change safely
 
-- Before you change a working file, keep the original: `team/orig/<name>_before_<change>.<ext>`.
-- Superseded outputs (frames, renders, exports) move to `team/old_frames/<tag>/` or an `old/` folder until
-  the new version passes QA; delete them only after that, and only with the user's OK for anything large or
-  not in git (ask with `agent-hub ask`).
-- Version deliverables and the scripts that make them: `out/<name>_v07.mp4`, `edit/plan_v07.py`,
-  `render_v07.sh`. Never edit generated files by hand; change the generator and run it again.
-- Scripts, notes and small assets go in git. Large media (frames, footage, renders) stay out of git (list
-  their folders in `.gitignore`), so say in `README.md` where they are.
+- Before you change a source, keep the original in `backups/` (bx.save_scene does it for .blend files;
+  otherwise `backups/<path>/<name>_before_<change>.<ext>`).
+- The user edits the sources by hand: open them as they are now and keep their changes. Never write a
+  source over from a script or an older copy.
+- Superseded outputs (frames, renders, exports) move to `work/old/<tag>/` until the new version passes QA;
+  delete them only after that, and only with the user's OK for anything large or not in git (ask with
+  `agent-hub ask`).
+- Version deliverables: `out/<name>_v07.mp4`. Sources keep one working name (`sources/scenes/shot07.blend`);
+  their history is in `backups/` and git.
+- Scripts, notes, sources and small media go in git. Large media (`work/`, big footage, `out/`) stay out of git
+  (list them in `.gitignore`), so say in `README.md` where they are.
 
 ## 6. Test before long runs
 

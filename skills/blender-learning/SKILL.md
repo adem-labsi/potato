@@ -16,9 +16,27 @@ This kit packages the learnings from a full Blender 5.3 headless learning projec
 - `notes/blendervitals.md` — reusable Blender Vitals scene/render audit workflow.
 - `notes/report.md` — the learning project report and ideas.
 - `scripts/` — exercise scripts (hard-surface, materials, lighting, GN meadow, bouncing ball, kinetic type, turntable, VSE showreel, tracking, quiz, `test_bx_promoted.py`).
-- `bin/bl` — `bl script.py [args]` runs a script in headless Blender with factory settings and at most `BL_THREADS` CPU threads (default 4; `BL_THREADS=0` uses every core). It is on PATH as `bl`. For long renders start it with `job start` and wrap it in `gpu-run` (toolbox skill); restartable frame renders: film-pipeline's `render/render_frames.py`.
+- `bin/bl` — `bl [scene.blend] script.py [args]` runs a script in headless Blender (with a `.blend` first, it opens that file before the script: the way to change a saved scene) with factory settings and at most `BL_THREADS` CPU threads (default 4; `BL_THREADS=0` uses every core). It is on PATH as `bl`. For long renders start it with `job start` and wrap it in `gpu-run` (toolbox skill); restartable frame renders: film-pipeline's `render/render_frames.py`.
+- `bx.save_scene(path=None)` — saves the scene in place: backup in the project's `backups/`, outside media gathered into `sources/media/`, relative paths; see "The .blend is the work". `bx.collect_media()` does the gathering alone.
 - `bin/encode` — frames folder → H.264 MP4 + GIF with ffmpeg.
 - `references-original-CLAUDE.md` — the original workspace notes (mentions the author's Flatpak setup; paths here are adapted for the hub container).
+
+## The .blend is the work
+
+The user opens the scenes in Blender and edits them by hand, so a saved `.blend` is the source of every shot,
+model and animation, not the script that first built it:
+
+- Build a scene once, save it with `bx.save_scene('sources/scenes/shot07.blend')`, and from then on change that file:
+  `bl sources/scenes/shot07.blend scripts/edit_shot07.py` opens it and runs a few lines that end in `bx.save_scene()` (the old file
+  goes to `backups/` first). Never rebuild a scene from a script over a file the user may have edited.
+- The scene must open complete when the user downloads the `sources/` folder: every texture, HDRI, clip,
+  sound, font and linked .blend lives in `sources/media/` with a relative path. `bx.save_scene()` copies in
+  whatever is outside and prints `WARNING missing` for files that exist nowhere: fix those before you stop.
+- Make it pleasant to edit by hand: name objects, collections, materials, cameras and lights; animate with real
+  keyframes (no drivers, frame handlers or Python expressions that need a script running); leave modifiers and
+  node trees live; mark shots with timeline markers; keep textures and media in the project with relative paths.
+- Render from the saved file (film-pipeline's `render_frames.py --blend …`), so the render is what the user
+  sees when they open it.
 
 ## How to use
 
@@ -32,7 +50,7 @@ This kit packages the learnings from a full Blender 5.3 headless learning projec
    bx.enable_gpu()   # --factory-startup uses CPU unless you enable the GPU
    ```
 
-3. Work in the user's project directory (the hub sets `AGENT_HUB_CWD`); `bx.P()` resolves relative paths there. Never overwrite `.blend` files — use `bx.save_versioned()`.
+3. Work in the user's project directory (the hub sets `AGENT_HUB_CWD`); `bx.P()` resolves relative paths there. Save scenes with `bx.save_scene()`: one working file per scene in `sources/scenes/`, the previous state kept in `backups/`. `bx.save_versioned()` makes a separate numbered copy (a snapshot to show or hand over).
 4. Never guess API names: introspect (`dir()`, enums raise TypeError with valid values). Render small previews (≤640 px, low samples) and inspect them before final renders.
 5. Print a per-frame numeric table with `bx.frame_table` before rendering animation; check loops with `bx.image_diff`.
 

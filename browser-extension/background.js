@@ -138,6 +138,29 @@ async function inPage(tabId, func, args = [], world = "ISOLATED") {
   return v;
 }
 
+// ------------------------------------------------------------------ the site's own fonts
+// A user may make every page use their own font (Firefox/Zen: "Allow pages to choose their own fonts" off,
+// browser.display.use_document_fonts = 0). Agents must see a site as it is designed, so screenshots and
+// eval switch the site's fonts back on, and the user's choice returns a few seconds after the agent's last
+// look. Chromium browsers can't force a font on pages, so there is nothing to do there.
+const fontSetting = api.browserSettings && api.browserSettings.useDocumentFonts;
+let fontsTimer = null;
+
+async function siteFonts(tabId) {
+  if (!fontSetting) return;
+  clearTimeout(fontsTimer);
+  fontsTimer = setTimeout(() => fontSetting.clear({}).catch(() => {}), 8000);
+  const cur = await fontSetting.get({}).catch(() => null);
+  if (!cur || cur.value) return;
+  if (!/controllable_by_this_extension|controlled_by_this_extension/.test(cur.levelOfControl)) return;
+  await fontSetting.set({ value: true }).catch(() => {});
+  // the page lays itself out again and fetches its web fonts
+  await inPage(tabId, pageFontsReady).catch(() => {});
+}
+
+// the user's setting comes back if the browser or the extension restarted while an agent was looking
+if (fontSetting) fontSetting.clear({}).catch(() => {});
+
 async function run(method, p) {
   switch (method) {
     case "tabs": {
@@ -192,11 +215,15 @@ async function run(method, p) {
       const t = await targetTab(p);
       if (!t.active) await api.tabs.update(t.id, { active: true });
       await api.windows.update(t.windowId, { focused: true }).catch(() => {});
+      await siteFonts(t.id);
       await sleep(350);
       return { dataUrl: await api.tabs.captureVisibleTab(t.windowId, { format: "png" }) };
     }
-    case "eval":
-      return evaluate(await targetTab(p), String(p.code || ""));
+    case "eval": {
+      const t = await targetTab(p);
+      await siteFonts(t.id);
+      return evaluate(t, String(p.code || ""));
+    }
     default:
       throw new Error("Unknown command: " + method);
   }
@@ -225,6 +252,15 @@ async function evaluate(tab, code) {
 
 // ------------------------------------------------------------------ run inside the page
 // Each function below is injected on its own: it may only use what it defines itself.
+
+async function pageFontsReady() {
+  const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+  await frame();
+  await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3000))]);
+  await frame();
+  await frame();
+  return true;
+}
 
 function pageEval(code) {
   // the code is a function body; its result goes back as JSON

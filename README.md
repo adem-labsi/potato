@@ -15,6 +15,13 @@ The server is written in Rust and runs in podman; you use it through a Qt deskto
   its limit the next takes over the chat.
 - **Renders you can watch:** the activity panel shows every render or encode an agent started (also ones
   detached with `job start`) with its progress and a picture of the frame it is at.
+- **Work you can edit by hand:** agents keep every piece of work in the file of the app made for it (`.blend`,
+  FilmCraft `.fcproj`, EffectCraft `.ecproj`, SoundCraft `.scraft`, `.psd`, `.svg`, `.docx`…), change those
+  files instead of rebuilding them from scripts, and keep the same folders in every project: `sources/` (those
+  files, with every image, clip and sound they use in `sources/media/` by relative path, so the folder opens
+  complete after a download), `out/` (deliverables), `scripts/` (code), `work/` (frames and tests) and
+  `backups/`. `bx.save_scene()` gathers a scene's media; `skills/project-workflow/scripts/sources_check.py`
+  finds missing or outside media in any sources folder and `--fix` copies it in.
 - **Jobs that report back:** when a `job start` job ends and its agent hasn't looked, the hub tells the agent
   in its chat, so it carries on without being asked to check.
 - **Projects:** each project is a private git sandbox in the user's folder (`users/<name>/projects/<slug>`)
