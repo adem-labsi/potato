@@ -7,7 +7,7 @@ TextField {
     property bool bad: false
     property string iconName
     signal edited()
-    implicitHeight: 30
+    implicitHeight: Theme.px(30)
     leftPadding: iconName ? 28 : 9
     rightPadding: 9
     topPadding: 4
@@ -29,7 +29,7 @@ TextField {
         Icon {
             visible: root.iconName !== ""
             name: root.iconName
-            size: 14
+            size: Theme.px(14)
             color: Theme.fgMuted
             x: 8
             anchors.verticalCenter: parent.verticalCenter

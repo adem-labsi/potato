@@ -6,7 +6,7 @@ AbstractButton {
     id: root
     property bool on: false
     property bool fixed: false
-    implicitHeight: 30
+    implicitHeight: Theme.px(30)
     implicitWidth: t.implicitWidth + 24
     enabled: !fixed
     Accessible.role: Accessible.PageTab

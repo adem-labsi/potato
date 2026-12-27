@@ -64,7 +64,7 @@ ColumnLayout {
 
     Rectangle {
         Layout.fillWidth: true
-        implicitHeight: 46
+        implicitHeight: Theme.px(46)
         color: Theme.surface
         RowLayout {
             anchors.fill: parent
@@ -82,7 +82,7 @@ ColumnLayout {
                 color: root.current ? Theme.fg2 : Theme.fgMuted
                 text: root.current ? root.label(root.root_, root.current) : !root.ready ? "Starting…" : root.app && (root.app.bridge || root.app.opens.length) ? "New document · saves go to this project" : "Saves from this app are stored in this project."
             }
-            T { visible: Hub.dirty; text: "● unsaved"; font.pixelSize: 11; color: Theme.warn }
+            T { visible: Hub.dirty; text: "● unsaved"; font.pixelSize: Theme.px(11); color: Theme.warn }
             Sel {
                 visible: !!root.app && root.app.opens.length > 0
                 Layout.preferredWidth: Math.min(320, root.width * 0.34)
@@ -110,16 +110,16 @@ ColumnLayout {
     Rectangle {
         visible: root.status !== "" || root.failed !== ""
         Layout.fillWidth: true
-        implicitHeight: 30
+        implicitHeight: Theme.px(30)
         color: root.failed || root.tone === "err" ? Theme.mix(Theme.danger, Theme.bg, 0.16) : Theme.card
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 12
             anchors.rightMargin: 8
             spacing: 8
-            Icon { name: root.failed || root.tone === "err" ? "alert" : root.tone === "ok" ? "check" : "clock"; size: 14; color: words.color }
+            Icon { name: root.failed || root.tone === "err" ? "alert" : root.tone === "ok" ? "check" : "clock"; size: Theme.px(14); color: words.color }
             T { id: words; Layout.fillWidth: true; text: root.failed || root.status; elide: Text.ElideRight; font.pixelSize: Theme.xs; color: root.failed || root.tone === "err" ? "#fecaca" : root.tone === "ok" ? "#bbf7d0" : Theme.fg }
-            Btn { small: true; ghost: true; iconOnly: true; iconName: "x"; iconSize: 12; text: "Dismiss"; onClicked: { root.status = ""; root.failed = "" } }
+            Btn { small: true; ghost: true; iconOnly: true; iconName: "x"; iconSize: Theme.px(12); text: "Dismiss"; onClicked: { root.status = ""; root.failed = "" } }
         }
     }
     Item {

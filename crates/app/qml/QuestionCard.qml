@@ -94,19 +94,19 @@ Rectangle {
                             contentItem: Item {
                                 Rectangle {
                                     x: 10
-                                    y: 8
-                                    width: 15
-                                    height: 15
-                                    radius: q.d.multi ? 3 : 8
+                                    y: 7 + Math.max(0, (Theme.px(18) - height) / 2)
+                                    width: Theme.px(15)
+                                    height: Theme.px(15)
+                                    radius: q.d.multi ? 3 : height / 2
                                     color: opt.on ? Theme.select : "transparent"
                                     border.color: opt.on ? Theme.select : Theme.fgMuted
-                                    Icon { visible: opt.on; name: "check"; size: 11; color: "#ffffff"; anchors.centerIn: parent }
+                                    Icon { visible: opt.on; name: "check"; size: Theme.px(11); color: "#ffffff"; anchors.centerIn: parent }
                                 }
                                 Column {
                                     id: words
-                                    x: 33
+                                    x: 18 + Theme.px(15)
                                     y: 7
-                                    width: parent.width - 43
+                                    width: parent.width - 28 - Theme.px(15)
                                     T { width: parent.width; text: opt.modelData.label; wrapMode: Text.Wrap; font.weight: Font.Medium }
                                     T { visible: text !== ""; width: parent.width; text: opt.modelData.description || ""; wrapMode: Text.Wrap; font.pixelSize: Theme.xs; color: Theme.fgMuted }
                                 }

@@ -67,11 +67,11 @@ Btn {
                             width: parent.width
                             elide: Text.ElideRight
                             text: item.modelData.hint || ""
-                            font.pixelSize: 11
+                            font.pixelSize: Theme.px(11)
                             color: item.ListView.isCurrentItem ? Theme.fg : Theme.fgMuted
                         }
                     }
-                    Icon { visible: item.modelData.value === root.value; name: "check"; size: 14; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter }
+                    Icon { visible: item.modelData.value === root.value; name: "check"; size: Theme.px(14); anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter }
                 }
             }
         }

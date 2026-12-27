@@ -9,7 +9,7 @@ AbstractButton {
     property string tip
     property bool bold: false
     signal flip(bool on)
-    implicitHeight: 22
+    implicitHeight: Theme.px(22)
     implicitWidth: 34 + (text ? 8 + label.implicitWidth : 0)
     opacity: enabled ? 1 : 0.5
     Accessible.role: Accessible.CheckBox

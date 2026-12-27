@@ -312,7 +312,7 @@ Rectangle {
                 required property var modelData
                 required property int index
                 Layout.fillWidth: true
-                implicitHeight: 32
+                implicitHeight: Theme.px(32)
                 radius: 8
                 color: Theme.mix(Theme.warn, Theme.surface, 0.08)
                 border.color: Theme.fade(Theme.warn, 0.35)
@@ -321,8 +321,8 @@ Rectangle {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 4
                     spacing: 8
-                    Icon { name: "clock"; size: 13; color: Theme.warn }
-                    T { text: !root.busy ? "Paused" : "Waiting"; font.pixelSize: 11; font.weight: Font.DemiBold; color: Theme.warn }
+                    Icon { name: "clock"; size: Theme.px(13); color: Theme.warn }
+                    T { text: !root.busy ? "Paused" : "Waiting"; font.pixelSize: Theme.px(11); font.weight: Font.DemiBold; color: Theme.warn }
                     T {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
@@ -339,7 +339,7 @@ Rectangle {
                         onClicked: root.send("force")
                     }
                     Btn { small: true; ghost: true; text: "Edit"; enabled: !root.filled; tip: "Take it back into the message box"; onClicked: root.editWaiting(waiting.modelData) }
-                    Btn { small: true; ghost: true; iconOnly: true; iconName: "x"; iconSize: 12; text: "Remove from the queue"; onClicked: Hub.act({ action: "queueRemove", id: Hub.current, item: waiting.modelData.id }) }
+                    Btn { small: true; ghost: true; iconOnly: true; iconName: "x"; iconSize: Theme.px(12); text: "Remove from the queue"; onClicked: Hub.act({ action: "queueRemove", id: Hub.current, item: waiting.modelData.id }) }
                 }
             }
         }
@@ -378,7 +378,7 @@ Rectangle {
                         required property int index
                         readonly property bool on: ListView.isCurrentItem
                         width: ListView.view.width
-                        height: 30
+                        height: Theme.px(30)
                         radius: 6
                         color: on ? Theme.select : "transparent"
                         Accessible.role: Accessible.MenuItem
@@ -388,7 +388,7 @@ Rectangle {
                             anchors.leftMargin: 10
                             anchors.rightMargin: 10
                             spacing: 10
-                            Icon { visible: root.kind === "file"; name: "file"; size: 14; color: Theme.fg2 }
+                            Icon { visible: root.kind === "file"; name: "file"; size: Theme.px(14); color: Theme.fg2 }
                             T {
                                 id: title
                                 text: (root.kind === "command" ? "/" : "") + entry.modelData.name
@@ -401,7 +401,7 @@ Rectangle {
                                 visible: !!entry.modelData.hint && entry.on
                                 text: entry.modelData.hint || ""
                                 font.family: Theme.mono
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.px(11)
                                 color: Theme.fg
                                 elide: Text.ElideRight
                                 Layout.maximumWidth: entry.width * 0.3
@@ -413,7 +413,7 @@ Rectangle {
                                 font.pixelSize: Theme.xs
                                 color: entry.on ? Theme.fg : Theme.fgMuted
                             }
-                            T { visible: !!entry.modelData.skill; text: "skill"; font.pixelSize: 11; color: entry.on ? Theme.fg : Theme.agentTone }
+                            T { visible: !!entry.modelData.skill; text: "skill"; font.pixelSize: Theme.px(11); color: entry.on ? Theme.fg : Theme.agentTone }
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -444,7 +444,7 @@ Rectangle {
                             required property var modelData
                             required property int index
                             width: Math.min(280, tagRow.implicitWidth + 10)
-                            height: 26
+                            height: Theme.px(26)
                             radius: 13
                             color: Theme.card
                             border.color: Theme.lineStrong
@@ -454,7 +454,7 @@ Rectangle {
                                 width: parent.width - 10
                                 height: parent.height
                                 spacing: 6
-                                Icon { name: /(^|\/)uploads\//.test(tag.modelData.path) ? "file" : "folder"; size: 13; color: Theme.fg2 }
+                                Icon { name: /(^|\/)uploads\//.test(tag.modelData.path) ? "file" : "folder"; size: Theme.px(13); color: Theme.fg2 }
                                 T { text: tag.modelData.name; elide: Text.ElideMiddle; font.pixelSize: Theme.xs; Layout.fillWidth: true; Layout.maximumWidth: 180 }
                                 T { text: Hub.size(tag.modelData.size); font.pixelSize: Theme.xs; color: Theme.fgMuted }
                                 Btn {
@@ -462,7 +462,7 @@ Rectangle {
                                     ghost: true
                                     iconOnly: true
                                     iconName: "x"
-                                    iconSize: 12
+                                    iconSize: Theme.px(12)
                                     text: "Remove " + tag.modelData.name
                                     onClicked: root.attached = root.attached.filter((f, i) => i !== tag.index)
                                 }
@@ -471,7 +471,7 @@ Rectangle {
                     }
                     Row {
                         visible: root.uploading > 0
-                        height: 26
+                        height: Theme.px(26)
                         spacing: 6
                         Spinner { anchors.verticalCenter: parent.verticalCenter }
                         T { text: "Uploading " + root.uploading + "…"; font.pixelSize: Theme.xs; color: Theme.info; anchors.verticalCenter: parent.verticalCenter }
@@ -492,7 +492,7 @@ Rectangle {
                         wrapMode: TextEdit.Wrap
                         color: Theme.fg
                         font.family: Theme.sans
-                        font.pixelSize: 14
+                        font.pixelSize: Theme.px(14)
                         selectByMouse: true
                         selectionColor: Theme.select
                         selectedTextColor: "#ffffff"
@@ -566,7 +566,7 @@ Rectangle {
                 }
                 RowLayout {
                     spacing: 2
-                    Btn { small: true; ghost: true; iconOnly: true; iconName: "plus"; iconSize: 16; text: "Attach files (or drop / paste them)"; onClicked: picker.open() }
+                    Btn { small: true; ghost: true; iconOnly: true; iconName: "plus"; iconSize: Theme.px(16); text: "Attach files (or drop / paste them)"; onClicked: picker.open() }
                     Btn { small: true; ghost: true; iconOnly: true; iconName: "folder"; text: "Mention files from this project (or type @)"; onClicked: refs.open() }
                     Btn { small: true; ghost: true; iconOnly: true; iconName: "slash"; text: "Commands and skills (or type /)"; onClicked: root.slash() }
                     Chooser {
@@ -635,7 +635,7 @@ Rectangle {
                         Layout.leftMargin: 4
                         visible: !root.busy || root.filled
                         primary: true
-                        implicitHeight: 30
+                        implicitHeight: Theme.px(30)
                         iconOnly: !root.busy
                         iconName: root.busy ? "clock" : "arrowup"
                         text: root.busy ? "Queue" : "Send message"
@@ -650,7 +650,7 @@ Rectangle {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
-            font.pixelSize: 11
+            font.pixelSize: Theme.px(11)
             color: root.ready ? Theme.fgMuted : Theme.warn
             text: !root.target ? "No available agent"
                 : !root.ready ? root.targetName + ": " + Hub.status(root.target).label

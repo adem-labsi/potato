@@ -40,13 +40,13 @@ Rectangle {
             spacing: 8
             T {
                 text: Hub.ordinal(root.index).toUpperCase()
-                font.pixelSize: 11
+                font.pixelSize: Theme.px(11)
                 font.weight: Font.DemiBold
                 font.letterSpacing: 0.6
                 color: Theme.accentSoft
             }
             Badge { visible: root.leads; text: "Active"; tone: "accent" }
-            Item { Layout.fillWidth: true; implicitHeight: 24 }
+            Item { Layout.fillWidth: true; implicitHeight: Theme.px(24) }
             Row {
                 visible: Hub.admin
                 Btn { small: true; ghost: true; iconOnly: true; iconName: "up"; text: "Move " + root.a.name + " up"; enabled: root.index > 0; onClicked: root.move(-1) }

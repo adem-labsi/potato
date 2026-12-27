@@ -39,19 +39,19 @@ Item {
             x: root.plain ? 0 : 12
             y: root.plain ? 0 : 5
             width: parent.width - 2 * x
-            height: 22
+            height: Theme.px(22)
             Row {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
                 T {
                     text: root.m.from ? "From " + root.m.from : root.mine ? "You" : root.system ? "Notice" : root.failed ? "Error" : root.agent.name
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.px(11)
                     font.weight: Font.DemiBold
                     color: root.tone
                 }
                 T {
                     text: Hub.time(root.m.at) + (root.plain && root.m.run && root.m.run.model ? " · " + root.m.run.model : "")
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.px(11)
                     color: Theme.fgMuted
                 }
             }
@@ -74,7 +74,7 @@ Item {
                     small: true
                     ghost: true
                     iconName: "refresh"
-                    iconSize: 12
+                    iconSize: Theme.px(12)
                     text: "Try again"
                     tip: "Send your last message again"
                     onClicked: Hub.retry(root.agentId)
@@ -85,7 +85,7 @@ Item {
                     small: true
                     ghost: true
                     iconName: done ? "check" : "copy"
-                    iconSize: 12
+                    iconSize: Theme.px(12)
                     text: done ? "Copied" : "Copy"
                     onClicked: {
                         Hub.backend.copyMessage(root.agentId, root.mid)

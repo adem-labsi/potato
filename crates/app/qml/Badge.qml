@@ -5,7 +5,7 @@ Rectangle {
     id: root
     property string text
     property string tone // accent, ok, warn, err
-    implicitHeight: 18
+    implicitHeight: Theme.px(18)
     implicitWidth: t.implicitWidth + 14
     radius: 9
     color: tone === "accent" ? Theme.accent : "transparent"
@@ -14,7 +14,7 @@ Rectangle {
         id: t
         anchors.centerIn: parent
         text: root.text
-        font.pixelSize: 11
+        font.pixelSize: Theme.px(11)
         font.weight: Font.DemiBold
         color: root.tone === "accent" ? "#ffffff" : root.tone === "ok" ? "#9ff0c9" : root.tone === "warn" ? "#ffd18a" : root.tone === "err" ? "#ffb1ab" : Theme.fg2
     }

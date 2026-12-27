@@ -133,17 +133,17 @@ Rectangle {
                     component Entry: MenuItem {
                         id: entry
                         property string iconName
-                        implicitHeight: 32
+                        implicitHeight: Theme.px(32)
                         background: Rectangle { radius: 4; color: entry.highlighted ? Theme.select : "transparent" }
                         contentItem: Row {
                             spacing: 8
-                            Icon { name: entry.iconName; size: 14; anchors.verticalCenter: parent.verticalCenter }
+                            Icon { name: entry.iconName; size: Theme.px(14); anchors.verticalCenter: parent.verticalCenter }
                             T { text: entry.text; anchors.verticalCenter: parent.verticalCenter }
                         }
                     }
                     Entry { text: "Files…"; iconName: "file"; onTriggered: files.open() }
                     Entry { text: "Folder…"; iconName: "folder"; onTriggered: folder.open() }
-                    T { text: "or drop files and folders here"; font.pixelSize: 11; color: Theme.fgMuted; leftPadding: 12; topPadding: 4; bottomPadding: 4 }
+                    T { text: "or drop files and folders here"; font.pixelSize: Theme.px(11); color: Theme.fgMuted; leftPadding: 12; topPadding: 4; bottomPadding: 4 }
                 }
             }
             Btn { small: true; ghost: true; iconOnly: true; iconName: "refresh"; text: "Refresh"; enabled: !root.loading; onClicked: root.load() }
@@ -167,7 +167,7 @@ Rectangle {
             readonly property int dateW: narrow ? 0 : 110
             readonly property int actW: narrow ? 132 : 282
             component Head: T {
-                font.pixelSize: 11
+                font.pixelSize: Theme.px(11)
                 font.weight: Font.DemiBold
                 font.letterSpacing: 0.6
                 color: Theme.fgMuted
@@ -177,7 +177,7 @@ Rectangle {
                 x: 16
                 y: 8
                 width: parent.width - 32
-                height: 22
+                height: Theme.px(22)
                 spacing: 12
                 Head { text: "NAME"; Layout.fillWidth: true }
                 Head { text: "SIZE"; Layout.preferredWidth: table.sizeW }
@@ -201,7 +201,7 @@ Rectangle {
                     readonly property var e: modelData
                     readonly property var app: e.dir ? null : Hub.openers(e.name)[0] || null
                     width: ListView.view.width
-                    height: 40
+                    height: Theme.px(40)
                     radius: 4
                     color: hover.hovered ? Theme.card : "transparent"
                     activeFocusOnTab: true
@@ -249,13 +249,13 @@ Rectangle {
                                 }
                             }
                             Spinner { visible: root.fresh(row.e) && !row.e.up }
-                            T { visible: root.fresh(row.e) && !row.e.up; text: "writing…"; font.pixelSize: 11; color: Theme.info }
+                            T { visible: root.fresh(row.e) && !row.e.up; text: "writing…"; font.pixelSize: Theme.px(11); color: Theme.info }
                         }
                         T { text: row.e.up ? "" : row.e.dir ? "—" : Hub.size(row.e.size); color: Theme.fgMuted; font.pixelSize: Theme.xs; Layout.preferredWidth: table.sizeW }
                         T { visible: !table.narrow; text: row.e.up ? "" : Hub.when(row.e.mtime); color: Theme.fgMuted; font.pixelSize: Theme.xs; Layout.preferredWidth: table.dateW }
                         Item {
                             Layout.preferredWidth: table.actW
-                            implicitHeight: 24
+                            implicitHeight: Theme.px(24)
                             Row {
                                 anchors.right: parent.right
                                 spacing: 4
@@ -277,7 +277,7 @@ Rectangle {
                                     onClicked: row.e.dir ? Hub.downloadFolder("me", root.full(root.join(row.e.name))) : Hub.download("me", root.full(root.join(row.e.name)))
                                 }
                                 Btn { visible: !row.e.up; small: true; ghost: true; iconOnly: true; iconName: "trash"; text: "Delete " + row.e.name; onClicked: root.remove(row.e) }
-                                Icon { visible: !!row.e.dir && !row.e.up; name: "right"; size: 14; height: 24; color: Theme.fgMuted }
+                                Icon { visible: !!row.e.dir && !row.e.up; name: "right"; size: Theme.px(14); height: Theme.px(24); color: Theme.fgMuted }
                             }
                         }
                     }
@@ -288,7 +288,7 @@ Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: 90
                 spacing: 8
-                Icon { name: "folder"; size: 28; color: Theme.fgMuted; anchors.horizontalCenter: parent.horizontalCenter }
+                Icon { name: "folder"; size: Theme.px(28); color: Theme.fgMuted; anchors.horizontalCenter: parent.horizontalCenter }
                 T {
                     width: Math.min(360, table.width - 40)
                     horizontalAlignment: Text.AlignHCenter

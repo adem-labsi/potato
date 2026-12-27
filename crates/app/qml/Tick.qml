@@ -4,8 +4,8 @@ import AgentHub
 // The box of a check box.
 Rectangle {
     property bool on: false
-    width: 16
-    height: 16
+    width: Theme.px(16)
+    height: Theme.px(16)
     radius: 3
     color: on ? Theme.select : Theme.input
     border.color: on ? Theme.select : Theme.fgMuted
@@ -13,7 +13,7 @@ Rectangle {
         visible: parent.on
         anchors.centerIn: parent
         name: "check"
-        size: 12
+        size: Theme.px(12)
         color: "#ffffff"
     }
 }

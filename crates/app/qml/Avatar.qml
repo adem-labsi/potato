@@ -6,8 +6,8 @@ Rectangle {
     id: root
     property string text
     property bool service: false
-    width: 32
-    height: 32
+    width: Theme.px(32)
+    height: Theme.px(32)
     radius: service ? 4 : width / 2
     gradient: service ? blue : null
     Gradient {
@@ -18,7 +18,7 @@ Rectangle {
     T {
         anchors.centerIn: parent
         text: root.text
-        font.pixelSize: 12
+        font.pixelSize: Theme.px(12)
         font.weight: Font.Bold
         color: "#ffffff"
     }

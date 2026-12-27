@@ -32,7 +32,7 @@ Item {
             x: 14
             y: 6
             text: root.b.label || ""
-            font.pixelSize: 11
+            font.pixelSize: Theme.px(11)
             font.weight: Font.DemiBold
             color: root.tone
         }
@@ -132,7 +132,7 @@ Item {
     Component {
         id: code
         Rectangle {
-            implicitHeight: 27 + scroll.height + 2
+            implicitHeight: Theme.px(27) + scroll.height + 2
             radius: 4
             color: Theme.input
             border.color: Theme.lineStrong
@@ -140,7 +140,7 @@ Item {
                 x: 10
                 y: 6
                 text: root.b.lang || ""
-                font.pixelSize: 11
+                font.pixelSize: Theme.px(11)
                 color: Theme.fgMuted
             }
             Btn {
@@ -151,7 +151,7 @@ Item {
                 y: 2
                 small: true
                 ghost: true
-                iconSize: 12
+                iconSize: Theme.px(12)
                 iconName: done ? "check" : "copy"
                 text: done ? "Copied" : "Copy"
                 onClicked: {
@@ -193,7 +193,7 @@ Item {
                     wrapMode: TextEdit.NoWrap
                     text: root.b.text || ""
                     font.family: Theme.mono
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.px(12)
                 }
             }
         }

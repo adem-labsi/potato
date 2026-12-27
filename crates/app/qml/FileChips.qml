@@ -78,7 +78,7 @@ Column {
                     T {
                         visible: !root.compact
                         text: Hub.size(chip.modelData.size) + " · " + (chip.modelData.root === "shared" ? "Shared" : "My files")
-                        font.pixelSize: 11
+                        font.pixelSize: Theme.px(11)
                         color: Theme.fgMuted
                     }
                 }

@@ -7,7 +7,7 @@ AbstractButton {
     id: root
     property string iconName
     property string image
-    property real iconSize: small ? 14 : 16
+    property real iconSize: Theme.px(small ? 14 : 16)
     property bool primary: false
     property bool ghost: false
     property bool danger: false
@@ -18,7 +18,7 @@ AbstractButton {
     property bool iconOnly: false
     property color fg: primary || solidDanger ? "#ffffff" : danger ? "#ff9b94" : ghost && !hovered ? Theme.fg2 : Theme.fg
 
-    implicitHeight: small ? 24 : 28
+    implicitHeight: Theme.px(small ? 24 : 28)
     implicitWidth: iconOnly ? implicitHeight : row.implicitWidth + (pill ? 28 : 20)
     opacity: enabled ? 1 : 0.45
     scale: down ? 0.97 : 1

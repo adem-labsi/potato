@@ -65,7 +65,7 @@ Popup {
             spacing: 0
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: 46
+                implicitHeight: Theme.px(46)
                 color: Theme.surface
                 z: 1
                 RowLayout {
@@ -86,7 +86,7 @@ Popup {
                     Btn { small: true; ghost: true; iconOnly: true; iconName: "minus"; text: "Zoom out (-)"; focusPolicy: Qt.NoFocus; onClicked: root.setZoom(root.zoom / 1.25) }
                     Btn { small: true; ghost: true; text: Math.round(root.fit * root.zoom * 100) + "%"; tip: "Fit (0) / 100 % (1)"; implicitWidth: 56; focusPolicy: Qt.NoFocus; onClicked: root.toggleFit() }
                     Btn { small: true; ghost: true; iconOnly: true; iconName: "plus"; text: "Zoom in (+)"; focusPolicy: Qt.NoFocus; onClicked: root.setZoom(root.zoom * 1.25) }
-                    Rectangle { implicitWidth: 1; implicitHeight: 18; color: Theme.lineStrong; Layout.leftMargin: 6; Layout.rightMargin: 6 }
+                    Rectangle { implicitWidth: 1; implicitHeight: Theme.px(18); color: Theme.lineStrong; Layout.leftMargin: 6; Layout.rightMargin: 6 }
                     Btn {
                         visible: !!root.app
                         small: true
@@ -160,14 +160,14 @@ Popup {
                     id: nav
                     property string iconName
                     visible: root.images.length > 1
-                    width: 44
-                    height: 44
+                    width: Theme.px(44)
+                    height: Theme.px(44)
                     focusPolicy: Qt.NoFocus
                     anchors.verticalCenter: parent.verticalCenter
                     Accessible.name: text
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                     background: Rectangle { radius: 22; color: nav.hovered ? Theme.muted : "#d90a0a0a"; border.color: Theme.lineStrong }
-                    contentItem: Item { Icon { anchors.centerIn: parent; name: nav.iconName; size: 18 } }
+                    contentItem: Item { Icon { anchors.centerIn: parent; name: nav.iconName; size: Theme.px(18) } }
                 }
                 Nav { x: 12; iconName: "left"; text: "Previous picture"; onClicked: root.step(-1) }
                 Nav { x: parent.width - 56; iconName: "right"; text: "Next picture"; onClicked: root.step(1) }

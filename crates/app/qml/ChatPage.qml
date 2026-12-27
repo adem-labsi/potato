@@ -73,7 +73,7 @@ RowLayout {
 
     Rectangle {
         Layout.fillHeight: true
-        Layout.preferredWidth: root.width < 820 ? 220 : 280
+        Layout.preferredWidth: root.width < 820 ? 220 : Math.min(Theme.px(280), Math.max(280, root.width * 0.28))
         color: Theme.surface
         Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.line; z: 1 }
         ColumnLayout {
@@ -81,7 +81,7 @@ RowLayout {
             spacing: 0
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: 30
+                implicitHeight: Theme.px(30)
                 color: Theme.strip
                 Tab { text: "Agents"; fixed: true }
             }
@@ -173,7 +173,7 @@ RowLayout {
         Rectangle {
             visible: Hub.tabs.length > 1
             Layout.fillWidth: true
-            implicitHeight: 32
+            implicitHeight: Theme.px(32)
             color: Theme.strip
             RowLayout {
                 anchors.fill: parent
@@ -263,10 +263,10 @@ RowLayout {
                 visible: Hub.tiles.length === 0
                 anchors.centerIn: parent
                 spacing: 8
-                Icon { name: "bot"; size: 32; color: Theme.fgMuted; anchors.horizontalCenter: parent.horizontalCenter }
+                Icon { name: "bot"; size: Theme.px(32); color: Theme.fgMuted; anchors.horizontalCenter: parent.horizontalCenter }
                 T { text: "No agent enabled"; font.pixelSize: Theme.lg; font.weight: Font.DemiBold; anchors.horizontalCenter: parent.horizontalCenter }
                 T {
-                    width: 320
+                    width: Theme.px(320)
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     color: Theme.fgMuted
@@ -294,7 +294,7 @@ RowLayout {
     ActivityPanel {
         visible: Hub.activity && Hub.current !== "" && root.width >= 900
         Layout.fillHeight: true
-        Layout.preferredWidth: root.width < 1200 ? 280 : 330
+        Layout.preferredWidth: Math.min(Theme.px(root.width < 1200 ? 280 : 330), Math.max(280, root.width * 0.3))
         agentId: Hub.current
     }
 }

@@ -38,7 +38,7 @@ Flickable {
         T {
             Layout.alignment: Qt.AlignHCenter
             text: Hub.projects.length ? "Select a project" : "Create your first project"
-            font.pixelSize: 18
+            font.pixelSize: Theme.px(18)
             font.weight: Font.DemiBold
         }
         ColumnLayout {
@@ -63,13 +63,13 @@ Flickable {
                     }
                     contentItem: RowLayout {
                         spacing: 2
-                        Icon { name: card.modelData.personal ? "user" : "folder"; size: 18; Layout.leftMargin: 12; Layout.rightMargin: 10 }
+                        Icon { name: card.modelData.personal ? "user" : "folder"; size: Theme.px(18); Layout.leftMargin: 12; Layout.rightMargin: 10 }
                         ColumnLayout {
                             id: words
                             Layout.fillWidth: true
                             spacing: 0
                             T { text: card.modelData.name; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                            T { visible: text !== ""; text: card.modelData.description || ""; font.pixelSize: 11; color: Theme.fgMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            T { visible: text !== ""; text: card.modelData.description || ""; font.pixelSize: Theme.px(11); color: Theme.fgMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
                         }
                         Row {
                             visible: !card.modelData.personal

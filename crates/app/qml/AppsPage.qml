@@ -40,19 +40,19 @@ Flickable {
             RowLayout {
                 spacing: 12
                 Image { visible: card.image !== ""; source: card.image; sourceSize: Qt.size(72, 72); Layout.preferredWidth: 36; Layout.preferredHeight: 36; mipmap: true }
-                Avatar { visible: card.image === ""; text: card.name.slice(0, 2); service: true; width: 36; height: 36 }
+                Avatar { visible: card.image === ""; text: card.name.slice(0, 2); service: true; width: Theme.px(36); height: Theme.px(36) }
                 ColumnLayout {
                     spacing: 0
                     Layout.fillWidth: true
                     T { text: card.name; font.weight: Font.DemiBold }
-                    T { text: card.sub; font.family: Theme.mono; font.pixelSize: 11; color: Theme.fgMuted }
+                    T { text: card.sub; font.family: Theme.mono; font.pixelSize: Theme.px(11); color: Theme.fgMuted }
                 }
                 Row { id: badgeSlot }
             }
             T { text: card.purpose; wrapMode: Text.Wrap; font.pixelSize: Theme.sm; color: Theme.fg2; Layout.fillWidth: true; Layout.fillHeight: true; verticalAlignment: Text.AlignTop }
             RowLayout {
                 spacing: 6
-                Icon { name: "bot"; size: 14; color: Theme.fgMuted }
+                Icon { name: "bot"; size: Theme.px(14); color: Theme.fgMuted }
                 T { text: card.who; font.pixelSize: Theme.xs; color: Theme.fgMuted; elide: Text.ElideRight; Layout.fillWidth: true }
             }
             RowLayout { id: acts; spacing: 4 }

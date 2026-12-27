@@ -1,6 +1,7 @@
 // Colours and sizes of Agent Hub: near-black chrome, small radii, ArtCraft blue for actions.
 pragma Singleton
 import QtQuick
+import QtCore
 import AgentHub
 
 QtObject {
@@ -42,10 +43,27 @@ QtObject {
 
     readonly property string sans: "Inter"
     readonly property string mono: Qt.fontFamilies().indexOf("JetBrains Mono") >= 0 ? "JetBrains Mono" : "monospace"
-    readonly property int xs: 12
-    readonly property int sm: 13
-    readonly property int md: 13
-    readonly property int lg: 15
+    // Text size (Account → Appearance, Ctrl + / Ctrl − / Ctrl 0): every font and the height of every row,
+    // button and field that holds text grow with it. Kept between launches.
+    readonly property var textScales: [0.9, 1, 1.1, 1.25, 1.4, 1.6, 1.8, 2]
+    readonly property real textScale: store.textScale
+    readonly property Settings store: Settings {
+        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/agent-hub/settings.conf"
+        category: "appearance"
+        property real textScale: 1
+    }
+    function setTextScale(v) { store.textScale = Math.max(textScales[0], Math.min(textScales[textScales.length - 1], v)) }
+    /// one step bigger (+1) or smaller (-1) in textScales
+    function stepText(d) {
+        const i = textScales.findIndex(v => v >= textScale - 0.001)
+        setTextScale(textScales[Math.max(0, Math.min(textScales.length - 1, (i < 0 ? textScales.length - 1 : i) + d))])
+    }
+    /// a size in pixels at the chosen text size
+    function px(n) { return Math.round(n * textScale) }
+    readonly property int xs: px(12)
+    readonly property int sm: px(13)
+    readonly property int md: px(13)
+    readonly property int lg: px(15)
     readonly property int fast: 160
 
     /// `p` of colour a on top of b

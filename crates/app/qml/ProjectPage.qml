@@ -55,7 +55,7 @@ Item {
         visible: !root.project
         anchors.centerIn: parent
         spacing: 8
-        Icon { name: "folder"; size: 32; color: Theme.fgMuted; anchors.horizontalCenter: parent.horizontalCenter }
+        Icon { name: "folder"; size: Theme.px(32); color: Theme.fgMuted; anchors.horizontalCenter: parent.horizontalCenter }
         T { text: "Project not found"; font.weight: Font.DemiBold; anchors.horizontalCenter: parent.horizontalCenter }
         T { text: "It may have been deleted."; color: Theme.fgMuted; anchors.horizontalCenter: parent.horizontalCenter }
         Btn { iconName: "back"; text: "Back to projects"; anchors.horizontalCenter: parent.horizontalCenter; onClicked: Hub.go("projects") }
@@ -88,7 +88,7 @@ Item {
                         Layout.fillWidth: true
                         text: root.project ? "/users/" + Hub.me.username + "/projects/" + root.project.slug + (root.project.repoUrl ? "  ·  " + root.project.repoUrl : "") : ""
                         font.family: Theme.mono
-                        font.pixelSize: 11
+                        font.pixelSize: Theme.px(11)
                         color: Theme.fgMuted
                     }
                     Note { Layout.fillWidth: true; text: root.error }
@@ -188,8 +188,8 @@ Item {
                                     RowLayout {
                                         required property var modelData
                                         spacing: 8
-                                        T { text: modelData.status; font.family: Theme.mono; font.pixelSize: 11; font.weight: Font.DemiBold; color: Theme.warn; Layout.preferredWidth: 22; Layout.alignment: Qt.AlignTop }
-                                        T { text: modelData.path; font.family: Theme.mono; font.pixelSize: 12; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+                                        T { text: modelData.status; font.family: Theme.mono; font.pixelSize: Theme.px(11); font.weight: Font.DemiBold; color: Theme.warn; Layout.preferredWidth: 22; Layout.alignment: Qt.AlignTop }
+                                        T { text: modelData.path; font.family: Theme.mono; font.pixelSize: Theme.px(12); wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
                                     }
                                 }
                             }
@@ -215,7 +215,7 @@ Item {
                                 }
                             }
                             // ---- diff
-                            component Head: T { font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.6; color: Theme.fgMuted }
+                            component Head: T { font.pixelSize: Theme.px(11); font.weight: Font.DemiBold; font.letterSpacing: 0.6; color: Theme.fgMuted }
                             Head { visible: root.tab === "diff" && root.staged !== ""; text: "STAGED" }
                             DiffView { visible: root.tab === "diff" && root.staged !== ""; text: root.staged; Layout.fillWidth: true }
                             Head { visible: root.tab === "diff"; text: "WORKING TREE" }
@@ -245,10 +245,10 @@ Item {
                                             spacing: 2
                                             RowLayout {
                                                 spacing: 8
-                                                T { text: commit.modelData.hash; font.family: Theme.mono; font.pixelSize: 11; color: Theme.accentSoft }
+                                                T { text: commit.modelData.hash; font.family: Theme.mono; font.pixelSize: Theme.px(11); color: Theme.accentSoft }
                                                 T { text: commit.modelData.subject; font.weight: Font.Medium; wrapMode: Text.Wrap; Layout.fillWidth: true }
                                             }
-                                            T { text: commit.modelData.author + " · " + Hub.when(commit.modelData.date); font.pixelSize: 11; color: Theme.fgMuted }
+                                            T { text: commit.modelData.author + " · " + Hub.when(commit.modelData.date); font.pixelSize: Theme.px(11); color: Theme.fgMuted }
                                         }
                                     }
                                 }

@@ -32,8 +32,8 @@ Rectangle {
         Layout.fillWidth: true
         Layout.topMargin: 6
         spacing: 6
-        T { text: parent.title; font.pixelSize: 11; font.weight: Font.DemiBold; color: Theme.fgMuted; font.capitalization: Font.AllUppercase }
-        T { text: parent.count; font.pixelSize: 11; color: Theme.fgMuted }
+        T { text: parent.title; font.pixelSize: Theme.px(11); font.weight: Font.DemiBold; color: Theme.fgMuted; font.capitalization: Font.AllUppercase }
+        T { text: parent.count; font.pixelSize: Theme.px(11); color: Theme.fgMuted }
         Item { Layout.fillWidth: true }
     }
     component Meter: Item {
@@ -84,11 +84,11 @@ Rectangle {
                             visible: !card.live
                             anchors.centerIn: parent
                             name: card.failed ? "x" : "check"
-                            size: 12
+                            size: Theme.px(12)
                             color: card.failed ? Theme.danger : Theme.ok
                         }
                     }
-                    Icon { name: root.iconOf(card.w); size: 12; color: card.w.kind === "agent" ? Theme.agentTone : card.w.kind === "render" ? Theme.warn : Theme.fg2 }
+                    Icon { name: root.iconOf(card.w); size: Theme.px(12); color: card.w.kind === "agent" ? Theme.agentTone : card.w.kind === "render" ? Theme.warn : Theme.fg2 }
                     T {
                         Layout.fillWidth: true
                         text: card.w.kind === "agent" ? (card.w.detail || card.w.label || "Sub-agent") : (card.w.label || "")
@@ -98,7 +98,7 @@ Rectangle {
                     }
                     T {
                         text: Hub.elapsed((card.w.endedAt || Hub.now) - card.w.startedAt)
-                        font.pixelSize: 11
+                        font.pixelSize: Theme.px(11)
                         color: Theme.fgMuted
                     }
                     Btn {
@@ -109,7 +109,7 @@ Rectangle {
                         iconName: "stop"
                         text: "Stop this one (the rest goes on)"
                         implicitWidth: 22
-                        implicitHeight: 20
+                        implicitHeight: Theme.px(20)
                         onClicked: root.stop(card.w)
                     }
                 }
@@ -121,7 +121,7 @@ Rectangle {
                     elide: Text.ElideRight
                     maximumLineCount: 2
                     wrapMode: Text.Wrap
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.px(11)
                     font.family: card.w.kind === "agent" ? Theme.sans : Theme.mono
                     color: Theme.fgMuted
                 }
@@ -136,7 +136,7 @@ Rectangle {
                     visible: card.live && !!card.p && !!card.p.text
                     text: card.p ? card.p.text || "" : ""
                     elide: Text.ElideRight
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.px(11)
                     color: Theme.fg2
                 }
                 // the last lines a background command wrote
@@ -147,20 +147,20 @@ Rectangle {
                     elide: Text.ElideLeft
                     maximumLineCount: 2
                     wrapMode: Text.WrapAnywhere
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.px(11)
                     font.family: Theme.mono
                     color: Theme.fgMuted
                 }
                 T {
                     visible: card.w.kind === "agent" && card.w.steps > 0
                     text: Hub.plural(card.w.steps, "step") + (card.w.background ? " · in the background" : "")
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.px(11)
                     color: Theme.fgMuted
                 }
                 T {
                     visible: card.w.kind !== "agent" && card.w.background
                     text: card.live ? "In the background" : "Ran in the background"
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.px(11)
                     color: Theme.fgMuted
                 }
             }
@@ -173,7 +173,7 @@ Rectangle {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 30
+            implicitHeight: Theme.px(30)
             color: Theme.strip
             RowLayout {
                 anchors.fill: parent
@@ -251,7 +251,7 @@ Rectangle {
                             implicitWidth: 14
                             implicitHeight: 14
                             Spinner { visible: parent.parent.now; anchors.centerIn: parent }
-                            Icon { visible: parent.parent.done; name: "check"; size: 12; color: Theme.ok; anchors.centerIn: parent }
+                            Icon { visible: parent.parent.done; name: "check"; size: Theme.px(12); color: Theme.ok; anchors.centerIn: parent }
                             Rectangle {
                                 visible: !parent.parent.now && !parent.parent.done
                                 anchors.centerIn: parent
@@ -304,17 +304,17 @@ Rectangle {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
-                                Icon { name: pr.p ? "film" : "settings"; size: 12; color: pr.p ? Theme.warn : Theme.fg2 }
+                                Icon { name: pr.p ? "film" : "settings"; size: Theme.px(12); color: pr.p ? Theme.warn : Theme.fg2 }
                                 T { text: pr.modelData.name || ""; font.pixelSize: Theme.xs; font.weight: Font.DemiBold }
                                 T {
                                     Layout.fillWidth: true
                                     text: pr.modelData.cpu !== undefined && pr.modelData.cpu !== null ? Math.round(pr.modelData.cpu) + "% CPU" : ""
-                                    font.pixelSize: 11
+                                    font.pixelSize: Theme.px(11)
                                     color: Theme.fgMuted
                                 }
                                 T {
                                     text: pr.modelData.startedAt ? Hub.elapsed(Hub.now - pr.modelData.startedAt) : ""
-                                    font.pixelSize: 11
+                                    font.pixelSize: Theme.px(11)
                                     color: Theme.fgMuted
                                 }
                             }
@@ -322,7 +322,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 text: pr.modelData.command || ""
                                 elide: Text.ElideRight
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.px(11)
                                 font.family: Theme.mono
                                 color: Theme.fgMuted
                             }
@@ -337,7 +337,7 @@ Rectangle {
                                 visible: text !== ""
                                 text: pr.p ? (pr.p.value !== undefined && pr.p.value !== null ? Math.round(pr.p.value * 100) + "% · " : "") + (pr.p.text || "") : pr.modelData.text || ""
                                 elide: Text.ElideRight
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.px(11)
                                 color: Theme.fg2
                             }
                             // the frame being rendered or encoded; the last one stays until the next has loaded
@@ -378,11 +378,11 @@ Rectangle {
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
                                     anchors.margins: 6
-                                    width: 22
-                                    height: 22
+                                    width: Theme.px(22)
+                                    height: Theme.px(22)
                                     radius: 4
                                     color: Theme.fade(Theme.bg, 0.7)
-                                    Icon { name: "image"; size: 12; anchors.centerIn: parent }
+                                    Icon { name: "image"; size: Theme.px(12); anchors.centerIn: parent }
                                 }
                             }
                             T {
@@ -390,7 +390,7 @@ Rectangle {
                                 visible: !!pr.shot && text !== ""
                                 text: pr.shot ? pr.shot.name || "" : ""
                                 elide: Text.ElideMiddle
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.px(11)
                                 color: Theme.fgMuted
                             }
                         }
@@ -408,7 +408,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.topMargin: 30
                     spacing: 8
-                    Icon { name: "clock"; size: 24; color: Theme.fgMuted; anchors.horizontalCenter: parent.horizontalCenter }
+                    Icon { name: "clock"; size: Theme.px(24); color: Theme.fgMuted; anchors.horizontalCenter: parent.horizontalCenter }
                     T {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
@@ -463,7 +463,7 @@ Rectangle {
                     Layout.fillWidth: true
                     spacing: 6
                     Spinner { visible: detail.live }
-                    Icon { visible: !detail.live; name: detail.s.status === "error" ? "x" : "check"; size: 12; color: detail.s.status === "error" ? Theme.danger : Theme.ok }
+                    Icon { visible: !detail.live; name: detail.s.status === "error" ? "x" : "check"; size: Theme.px(12); color: detail.s.status === "error" ? Theme.danger : Theme.ok }
                     T {
                         Layout.fillWidth: true
                         text: detail.sub ? "Sub-agent" : (detail.s.label || "")
@@ -472,7 +472,7 @@ Rectangle {
                         color: detail.sub ? Theme.agentTone : Theme.fg
                         elide: Text.ElideRight
                     }
-                    T { text: detail.d ? Hub.elapsed((detail.s.endedAt || Hub.now) - detail.s.startedAt) : ""; font.pixelSize: 11; color: Theme.fgMuted }
+                    T { text: detail.d ? Hub.elapsed((detail.s.endedAt || Hub.now) - detail.s.startedAt) : ""; font.pixelSize: Theme.px(11); color: Theme.fgMuted }
                     Btn {
                         visible: detail.live
                         small: true
@@ -501,7 +501,7 @@ Rectangle {
                 T {
                     visible: detail.live && !!detail.s.progress && !!detail.s.progress.text
                     text: detail.s.progress ? detail.s.progress.text || "" : ""
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.px(11)
                     color: Theme.fg2
                 }
                 // the task the sub-agent was given, or the command that runs
@@ -522,7 +522,7 @@ Rectangle {
                         wrapMode: TextEdit.Wrap
                         text: detail.s.input || ""
                         font.family: Theme.mono
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.px(12)
                         color: Theme.fg2
                     }
                 }
@@ -550,7 +550,7 @@ Rectangle {
                         wrapMode: TextEdit.WrapAnywhere
                         text: detail.s.output || ""
                         font.family: detail.sub ? Theme.sans : Theme.mono
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.px(12)
                         color: Theme.fg2
                     }
                 }

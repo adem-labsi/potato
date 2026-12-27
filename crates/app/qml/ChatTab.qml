@@ -10,7 +10,7 @@ AbstractButton {
     readonly property var a: Hub.agents[agentId] || ({ name: "" })
     readonly property bool on: agentId === Hub.current
     readonly property int waiting: a.queue ? a.queue.length : 0
-    height: 32
+    height: Theme.px(32)
     width: Math.min(240, row.implicitWidth + 24)
     text: a.task || a.name
     Accessible.role: Accessible.PageTab
@@ -33,9 +33,9 @@ AbstractButton {
             width: Math.min(implicitWidth, root.width - 24)
             spacing: 6
             Spinner { visible: !!root.a.busy }
-            Icon { visible: !root.a.busy && !!root.a.task; name: root.a.failed ? "alert" : "check"; size: 13; color: root.a.failed ? Theme.danger : Theme.ok }
+            Icon { visible: !root.a.busy && !!root.a.task; name: root.a.failed ? "alert" : "check"; size: Theme.px(13); color: root.a.failed ? Theme.danger : Theme.ok }
             T { text: root.text; elide: Text.ElideRight; Layout.fillWidth: true; font.pixelSize: Theme.sm; font.weight: Font.Medium; color: root.on ? Theme.fg : Theme.fg2 }
-            T { visible: root.waiting > 0; text: "+" + root.waiting; font.pixelSize: 11; color: Theme.warn }
+            T { visible: root.waiting > 0; text: "+" + root.waiting; font.pixelSize: Theme.px(11); color: Theme.warn }
         }
     }
 }

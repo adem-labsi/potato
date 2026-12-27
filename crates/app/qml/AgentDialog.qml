@@ -112,7 +112,7 @@ Modal {
         property bool letter: false
         Layout.fillWidth: true
         Layout.preferredWidth: 1
-        implicitHeight: 36
+        implicitHeight: Theme.px(36)
         opacity: enabled ? 1 : 0.6
         Accessible.role: Accessible.CheckBox
         Accessible.name: text
@@ -126,13 +126,13 @@ Modal {
             Rectangle {
                 visible: pick.letter && pick.image === ""
                 implicitWidth: 20
-                implicitHeight: 20
+                implicitHeight: Theme.px(20)
                 radius: 4
                 color: Theme.muted
-                T { anchors.centerIn: parent; text: pick.text.slice(0, 1); font.pixelSize: 11; font.weight: Font.DemiBold }
+                T { anchors.centerIn: parent; text: pick.text.slice(0, 1); font.pixelSize: Theme.px(11); font.weight: Font.DemiBold }
             }
             T { text: pick.text; font.weight: Font.Medium; elide: Text.ElideRight; Layout.fillWidth: true }
-            T { text: pick.note; font.pixelSize: 11; color: Theme.fgMuted; Layout.rightMargin: 8 }
+            T { text: pick.note; font.pixelSize: Theme.px(11); color: Theme.fgMuted; Layout.rightMargin: 8 }
         }
     }
 
@@ -278,11 +278,11 @@ Modal {
                 Rectangle {
                     required property string modelData
                     width: skill.implicitWidth + 10
-                    height: 20
+                    height: Theme.px(20)
                     radius: 3
                     color: Theme.input
                     border.color: Theme.line
-                    T { id: skill; anchors.centerIn: parent; text: modelData; font.family: Theme.mono; font.pixelSize: 11 }
+                    T { id: skill; anchors.centerIn: parent; text: modelData; font.family: Theme.mono; font.pixelSize: Theme.px(11) }
                 }
             }
         }

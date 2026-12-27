@@ -52,6 +52,10 @@ ApplicationWindow {
             Qt.quit()
     }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.requestQuit() }
+    // text size (Theme.textScale), also under Account → Appearance
+    Shortcut { sequences: [StandardKey.ZoomIn, "Ctrl+=", "Ctrl++"]; onActivated: Theme.stepText(1) }
+    Shortcut { sequences: [StandardKey.ZoomOut, "Ctrl+-"]; onActivated: Theme.stepText(-1) }
+    Shortcut { sequence: "Ctrl+0"; onActivated: Theme.setTextScale(1) }
     Loader { id: tester }
 
     Shortcut { sequence: "Alt+1"; onActivated: win.page(0) }
@@ -94,7 +98,7 @@ ApplicationWindow {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 40
+            implicitHeight: Theme.px(40)
             color: Theme.surface
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
             RowLayout {
@@ -105,7 +109,7 @@ ApplicationWindow {
                 spacing: 16
                 AbstractButton {
                     implicitWidth: brand.implicitWidth
-                    implicitHeight: 28
+                    implicitHeight: Theme.px(28)
                     Accessible.name: "Agent Hub: projects"
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                     onClicked: Hub.go(Hub.projectId ? "chat" : "projects")
@@ -113,12 +117,12 @@ ApplicationWindow {
                         id: brand
                         spacing: 8
                         Rectangle {
-                            width: 22
-                            height: 22
+                            width: Theme.px(22)
+                            height: Theme.px(22)
                             radius: 5
                             color: Theme.accent
                             anchors.verticalCenter: parent.verticalCenter
-                            Icon { name: "bot"; size: 14; color: "#ffffff"; anchors.centerIn: parent }
+                            Icon { name: "bot"; size: Theme.px(14); color: "#ffffff"; anchors.centerIn: parent }
                         }
                         T { text: "Agent Hub"; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                     }
@@ -130,7 +134,7 @@ ApplicationWindow {
                         required property var modelData
                         required property int index
                         readonly property bool on: Hub.page === modelData.page || (Hub.page === "app" && modelData.page === "apps")
-                        implicitHeight: 40
+                        implicitHeight: Theme.px(40)
                         implicitWidth: wsText.implicitWidth + 4
                         Accessible.name: modelData.label
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -139,8 +143,8 @@ ApplicationWindow {
                         ToolTip.delay: 600
                         ToolTip.text: modelData.label + " (Alt+" + (index + 1) + ")"
                         contentItem: Item {
-                            T { id: wsText; anchors.centerIn: parent; text: ws.modelData.label; font.pixelSize: 14; color: ws.on || ws.hovered ? Theme.fg : Theme.fg2 }
-                            Rectangle { visible: ws.on || ws.visualFocus; y: 32; width: parent.width; height: 1.5; color: ws.visualFocus ? Theme.ring : Theme.fg }
+                            T { id: wsText; anchors.centerIn: parent; text: ws.modelData.label; font.pixelSize: Theme.px(14); color: ws.on || ws.hovered ? Theme.fg : Theme.fg2 }
+                            Rectangle { visible: ws.on || ws.visualFocus; y: wsText.y + wsText.height + 3; width: parent.width; height: 1.5; color: ws.visualFocus ? Theme.ring : Theme.fg }
                         }
                     }
                 }
@@ -151,10 +155,10 @@ ApplicationWindow {
                 // centred, but never over the menu or the status
                 x: Math.max(left.x + left.width + 16, Math.min((parent.width - width) / 2, right.x - width - 16))
                 anchors.verticalCenter: parent.verticalCenter
-                Icon { name: "folder"; size: 14; color: Theme.fg2; anchors.verticalCenter: parent.verticalCenter }
+                Icon { name: "folder"; size: Theme.px(14); color: Theme.fg2; anchors.verticalCenter: parent.verticalCenter }
                 Sel {
                     width: Math.max(110, Math.min(240, right.x - left.x - left.width - 60))
-                    implicitHeight: 26
+                    implicitHeight: Theme.px(26)
                     font.weight: Font.DemiBold
                     options: [...Hub.projects.map(p => ({ value: p.id, label: p.name })), { value: "all", label: "All projects / new project…" }]
                     value: Hub.projectId
@@ -193,12 +197,12 @@ ApplicationWindow {
                 AbstractButton {
                     id: user
                     implicitWidth: userRow.implicitWidth
-                    implicitHeight: 28
+                    implicitHeight: Theme.px(28)
                     Accessible.name: "Account of " + Hub.me.username
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                     ToolTip.visible: hovered
                     ToolTip.delay: 600
-                    ToolTip.text: "Account and password"
+                    ToolTip.text: "Settings: text size, account and password"
                     onClicked: Hub.go("account")
                     contentItem: Row {
                         id: userRow
@@ -206,6 +210,15 @@ ApplicationWindow {
                         T { text: Hub.me.username; font.pixelSize: Theme.xs; font.weight: Font.DemiBold; font.underline: user.hovered || user.visualFocus; anchors.verticalCenter: parent.verticalCenter }
                         Badge { visible: Hub.admin; text: "admin"; anchors.verticalCenter: parent.verticalCenter }
                     }
+                }
+                Btn {
+                    objectName: "settingsButton"
+                    small: true
+                    ghost: true
+                    iconName: "settings"
+                    text: "Settings"
+                    tip: "Text size, account and password"
+                    onClicked: Hub.go("account")
                 }
                 Btn {
                     small: true
@@ -232,7 +245,7 @@ ApplicationWindow {
         Rectangle {
             visible: Hub.gated && Hub.shown !== Hub.projectId
             Layout.fillWidth: true
-            implicitHeight: 40
+            implicitHeight: Theme.px(40)
             color: Theme.raised
             border.color: Theme.warn
             RowLayout {
@@ -240,7 +253,7 @@ ApplicationWindow {
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
                 spacing: 8
-                Icon { name: "alert"; size: 14; color: Theme.warn }
+                Icon { name: "alert"; size: Theme.px(14); color: Theme.warn }
                 T {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
@@ -269,7 +282,7 @@ ApplicationWindow {
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 24
+            implicitHeight: Theme.px(24)
             color: Theme.surface
             Rectangle { width: parent.width; height: 1; color: Theme.line }
             RowLayout {
@@ -327,7 +340,7 @@ ApplicationWindow {
         Accessible.name: text
         Icon { x: 12; y: 12; name: toast.bad ? "alert" : "check"; color: msg.color }
         T { id: msg; x: 36; y: 11; width: parent.width - 76; wrapMode: Text.Wrap; text: toast.text; color: toast.bad ? "#ffc7c2" : "#c9f7df" }
-        Btn { x: parent.width - 32; y: 8; small: true; ghost: true; iconOnly: true; iconName: "x"; iconSize: 14; text: "Dismiss"; tip: ""; onClicked: toast.dismissed() }
+        Btn { x: parent.width - 32; y: 8; small: true; ghost: true; iconOnly: true; iconName: "x"; iconSize: Theme.px(14); text: "Dismiss"; tip: ""; onClicked: toast.dismissed() }
     }
     Toast {
         parent: Overlay.overlay

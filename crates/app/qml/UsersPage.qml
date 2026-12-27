@@ -65,7 +65,7 @@ Flickable {
                     id: words
                     x: 14
                     anchors.verticalCenter: parent.verticalCenter
-                    T { text: parent.parent.n; font.pixelSize: 18; font.weight: Font.DemiBold }
+                    T { text: parent.parent.n; font.pixelSize: Theme.px(18); font.weight: Font.DemiBold }
                     T { text: parent.parent.l; font.pixelSize: Theme.xs; color: Theme.fgMuted }
                 }
             }
@@ -78,13 +78,13 @@ Flickable {
         Panel {
             title: "Accounts"
             Layout.fillWidth: true
-            implicitHeight: table.implicitHeight + 32
+            implicitHeight: table.implicitHeight + headHeight
             ColumnLayout {
                 id: table
                 width: parent.width
                 spacing: 0
                 readonly property bool narrow: width < 860
-                component Head: T { font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.5; color: Theme.fgMuted }
+                component Head: T { font.pixelSize: Theme.px(11); font.weight: Font.DemiBold; font.letterSpacing: 0.5; color: Theme.fgMuted }
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.leftMargin: 12
@@ -125,13 +125,13 @@ Flickable {
                                         T { text: row.u.username; font.weight: Font.DemiBold; elide: Text.ElideRight }
                                         Badge { visible: row.self; text: "you" }
                                     }
-                                    T { text: "since " + Qt.formatDate(new Date(row.u.createdAt), "MMM d, yyyy"); font.pixelSize: 11; color: Theme.fgMuted }
+                                    T { text: "since " + Qt.formatDate(new Date(row.u.createdAt), "MMM d, yyyy"); font.pixelSize: Theme.px(11); color: Theme.fgMuted }
                                 }
                                 Item { Layout.fillWidth: true }
                             }
                             Item {
                                 Layout.preferredWidth: 112
-                                implicitHeight: 28
+                                implicitHeight: Theme.px(28)
                                 Badge { visible: row.self; text: "Admin"; tone: "accent"; anchors.verticalCenter: parent.verticalCenter }
                                 Sel {
                                     visible: !row.self
@@ -145,7 +145,7 @@ Flickable {
                             T { visible: !table.narrow; text: row.u.messages + " msg · " + Hub.plural(row.u.storage.files, "file") + " · " + Hub.size(row.u.storage.bytes); font.pixelSize: Theme.xs; color: Theme.fgMuted; Layout.preferredWidth: 200; elide: Text.ElideRight }
                             Item {
                                 Layout.preferredWidth: 220
-                                implicitHeight: 24
+                                implicitHeight: Theme.px(24)
                                 Row {
                                     anchors.right: parent.right
                                     spacing: 2
@@ -270,14 +270,14 @@ Flickable {
                         onClicked: add.role = modelData.id
                         background: Rectangle { radius: 5; color: Theme.card; border.width: opt.on ? 2 : 1; border.color: opt.on || opt.visualFocus ? Theme.select : Theme.lineStrong }
                         contentItem: Item {
-                            Icon { name: opt.modelData.icon; size: 14; x: 10; y: 10 }
+                            Icon { name: opt.modelData.icon; size: Theme.px(14); x: 10; y: 10 }
                             Column {
                                 id: words
                                 x: 32
                                 y: 8
                                 width: parent.width - 42
                                 T { text: opt.modelData.name; font.weight: Font.DemiBold }
-                                T { width: parent.width; text: opt.modelData.text; wrapMode: Text.Wrap; font.pixelSize: 11; color: Theme.fgMuted }
+                                T { width: parent.width; text: opt.modelData.text; wrapMode: Text.Wrap; font.pixelSize: Theme.px(11); color: Theme.fgMuted }
                             }
                         }
                     }

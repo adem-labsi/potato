@@ -29,9 +29,9 @@ Flickable {
         id: col
         x: 16
         y: 16
-        width: Math.min(448, root.width - 32)
+        width: Math.min(Theme.px(448), root.width - 32)
         spacing: 12
-        T { text: "Account"; font.pixelSize: Theme.lg; font.weight: Font.DemiBold }
+        T { text: "Account and settings"; font.pixelSize: Theme.lg; font.weight: Font.DemiBold }
         T {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
@@ -40,9 +40,44 @@ Flickable {
             text: "Signed in as <b>" + Hub.me.username + "</b> (" + Hub.me.role + "). Your private folder is <font face='" + Theme.mono + "'>/users/" + Hub.me.username + "</font>."
         }
         Panel {
+            objectName: "appearance"
+            title: "Appearance"
+            Layout.fillWidth: true
+            implicitHeight: look.implicitHeight + 24 + headHeight
+            ColumnLayout {
+                id: look
+                x: 12
+                y: 12
+                width: parent.width - 24
+                spacing: 8
+                T { text: "Text size"; font.weight: Font.DemiBold }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: Theme.textScales
+                        Btn {
+                            required property real modelData
+                            small: true
+                            primary: Math.abs(Theme.textScale - modelData) < 0.001
+                            text: Math.round(modelData * 100) + " %"
+                            onClicked: Theme.setTextScale(modelData)
+                        }
+                    }
+                }
+                T {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Theme.fgMuted
+                    font.pixelSize: Theme.xs
+                    text: "Also Ctrl + and Ctrl − anywhere in the app, Ctrl 0 for 100 %. Kept on this computer."
+                }
+            }
+        }
+        Panel {
             title: "Change password"
             Layout.fillWidth: true
-            implicitHeight: form.implicitHeight + 56
+            implicitHeight: form.implicitHeight + 24 + headHeight
             ColumnLayout {
                 id: form
                 x: 12

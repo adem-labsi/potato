@@ -29,7 +29,7 @@ Rectangle {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 30
+            implicitHeight: Theme.px(30)
             color: Theme.surface
             RowLayout {
                 anchors.fill: parent
@@ -199,7 +199,7 @@ Rectangle {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     text: "What should " + root.a.name + " do in " + (Hub.project ? Hub.project.name : "this project") + "?"
-                    font.pixelSize: 20
+                    font.pixelSize: Theme.px(20)
                     font.weight: Font.DemiBold
                 }
                 T {

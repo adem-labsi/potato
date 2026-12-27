@@ -64,7 +64,7 @@ Modal {
                 id: row
                 required property var modelData
                 width: ListView.view.width
-                height: 46
+                height: Theme.px(46)
                 text: modelData.title || "Chat"
                 Accessible.name: "Open " + text
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -78,7 +78,7 @@ Modal {
                 }
                 contentItem: RowLayout {
                     spacing: 10
-                    Icon { name: "history"; size: 14; color: Theme.fgMuted; Layout.leftMargin: 12 }
+                    Icon { name: "history"; size: Theme.px(14); color: Theme.fgMuted; Layout.leftMargin: 12 }
                     ColumnLayout {
                         spacing: 1
                         Layout.fillWidth: true

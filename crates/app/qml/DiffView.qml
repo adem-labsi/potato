@@ -34,7 +34,7 @@ Rectangle {
             wrapMode: TextEdit.NoWrap
             text: root.visible ? root.paint(root.text) : ""
             font.family: Theme.mono
-            font.pixelSize: 11
+            font.pixelSize: Theme.px(11)
         }
     }
 }

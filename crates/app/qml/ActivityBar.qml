@@ -8,7 +8,7 @@ Rectangle {
     property int steps: 0
     readonly property bool render: activity.kind === "render"
     readonly property color tint: render ? Theme.warn : Theme.info
-    implicitHeight: 27
+    implicitHeight: Theme.px(27)
     color: Theme.mix(tint, Theme.surface, 0.11)
     clip: true
     RowLayout {

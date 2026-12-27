@@ -34,14 +34,14 @@ Rectangle {
             AbstractButton {
                 id: head
                 Layout.fillWidth: true
-                implicitHeight: 28
+                implicitHeight: Theme.px(28)
                 Accessible.name: title.text
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                 onClicked: root.open = !root.open
                 contentItem: RowLayout {
                     spacing: 8
                     Spinner { visible: root.busy }
-                    Icon { visible: !root.busy; name: root.u.failed ? "alert" : "check"; size: 14 }
+                    Icon { visible: !root.busy; name: root.u.failed ? "alert" : "check"; size: Theme.px(14) }
                     T {
                         id: title
                         Layout.fillWidth: true
@@ -51,7 +51,7 @@ Rectangle {
                         text: root.busy ? "Uploading " + (root.u.done + 1) + " of " + root.u.count : root.u.failed ? Hub.plural(root.u.failed, "upload") + " failed" : "Uploaded " + Hub.plural(root.u.done || 0, "file")
                     }
                     T { text: root.percent + "%"; color: Theme.fg2; font.pixelSize: Theme.sm }
-                    Icon { name: root.open ? "down" : "up"; size: 14 }
+                    Icon { name: root.open ? "down" : "up"; size: Theme.px(14) }
                 }
             }
             Btn {
@@ -101,7 +101,7 @@ Rectangle {
                 required property int index
                 readonly property var d: JSON.parse(root.u.items[index] || "{}")
                 width: ListView.view.width
-                height: 28
+                height: Theme.px(28)
                 spacing: 8
                 T {
                     Layout.fillWidth: true
@@ -127,7 +127,7 @@ Rectangle {
                     small: true
                     ghost: true
                     iconOnly: true
-                    iconSize: 12
+                    iconSize: Theme.px(12)
                     opacity: it.d.status === "done" ? 0 : 1
                     enabled: it.d.status !== "done"
                     iconName: going ? "x" : "refresh"

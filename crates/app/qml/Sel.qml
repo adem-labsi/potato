@@ -15,7 +15,7 @@ ComboBox {
     readonly property var current: options.find(o => o.value === value) || null
     readonly property var shown: query === "" ? options : options.filter(o => (o.label + " " + (o.hint || "")).toLowerCase().includes(query.toLowerCase()))
 
-    implicitHeight: 28
+    implicitHeight: Theme.px(28)
     implicitWidth: 220
     model: shown
     currentIndex: -1
@@ -43,10 +43,10 @@ ComboBox {
     }
     indicator: Icon {
         name: "down"
-        size: 14
+        size: Theme.px(14)
         color: Theme.fgMuted
-        x: root.width - 20
-        y: (root.height - 14) / 2
+        x: root.width - width - 6
+        y: (root.height - height) / 2
     }
     background: Rectangle {
         radius: 4
@@ -59,7 +59,7 @@ ComboBox {
         required property var modelData
         required property int index
         width: ListView.view ? ListView.view.width : 0
-        height: 28
+        height: Theme.px(28)
         highlighted: root.highlightedIndex === index
         contentItem: Row {
             spacing: 8
@@ -74,7 +74,7 @@ ComboBox {
             T {
                 id: hint
                 text: item.modelData.hint || ""
-                font.pixelSize: 11
+                font.pixelSize: Theme.px(11)
                 color: item.highlighted ? Theme.fg2 : Theme.fgMuted
                 width: Math.max(0, parent.width - name.width - 30)
                 elide: Text.ElideMiddle
@@ -84,7 +84,7 @@ ComboBox {
         Icon {
             visible: item.modelData.value === root.value
             name: "check"
-            size: 14
+            size: Theme.px(14)
             x: parent.width - 22
             y: 7
         }

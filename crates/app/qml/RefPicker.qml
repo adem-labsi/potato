@@ -58,7 +58,7 @@ Modal {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 42
+            implicitHeight: Theme.px(42)
             color: Theme.surface
             RowLayout {
                 anchors.fill: parent
@@ -96,7 +96,7 @@ Modal {
                 required property var modelData
                 readonly property bool on: !!root.chosen[root.full(root.join(modelData.name))]
                 width: ListView.view.width
-                height: 36
+                height: Theme.px(36)
                 Accessible.role: modelData.dir ? Accessible.Button : Accessible.CheckBox
                 Accessible.name: modelData.name
                 Accessible.checked: on
@@ -116,7 +116,7 @@ Modal {
                     Icon { name: row.modelData.up ? "back" : row.modelData.dir ? "folder" : "file"; color: row.modelData.dir && !row.modelData.up ? Theme.folder : Theme.fgMuted }
                     T { text: row.modelData.name; elide: Text.ElideMiddle; Layout.fillWidth: true }
                     T { visible: !row.modelData.dir; text: row.modelData.dir ? "" : Hub.size(row.modelData.size); font.pixelSize: Theme.xs; color: Theme.fgMuted }
-                    Icon { visible: !!row.modelData.dir && !row.modelData.up; name: "right"; size: 14; color: Theme.fgMuted }
+                    Icon { visible: !!row.modelData.dir && !row.modelData.up; name: "right"; size: Theme.px(14); color: Theme.fgMuted }
                     Item { implicitWidth: 6 }
                 }
             }

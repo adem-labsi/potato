@@ -24,15 +24,15 @@ Rectangle {
         id: head
         x: 12
         width: parent.width - 24
-        height: 28
+        height: Theme.px(28)
         Row {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
             Spinner { visible: root.running; color: root.tone; anchors.verticalCenter: parent.verticalCenter }
-            Icon { visible: !root.running; name: root.failed ? "alert" : "bot"; size: 13; color: root.tone; anchors.verticalCenter: parent.verticalCenter }
+            Icon { visible: !root.running; name: root.failed ? "alert" : "bot"; size: Theme.px(13); color: root.tone; anchors.verticalCenter: parent.verticalCenter }
             T {
                 text: root.mate ? "Other agent" : "Subagent"
-                font.pixelSize: 11
+                font.pixelSize: Theme.px(11)
                 font.weight: Font.DemiBold
                 color: root.tone
                 anchors.verticalCenter: parent.verticalCenter
@@ -50,7 +50,7 @@ Rectangle {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: Hub.elapsed((root.b.endedAt || Hub.now) - root.b.startedAt)
-            font.pixelSize: 11
+            font.pixelSize: Theme.px(11)
             color: Theme.fgMuted
         }
     }

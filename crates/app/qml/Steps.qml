@@ -51,7 +51,7 @@ Column {
                 text: "$"
                 color: Theme.ok
                 font.family: Theme.mono
-                font.pixelSize: 12
+                font.pixelSize: Theme.px(12)
             }
             Rich {
                 id: t
@@ -63,7 +63,7 @@ Column {
                 text: pre.text
                 color: pre.fg
                 font.family: Theme.mono
-                font.pixelSize: 12
+                font.pixelSize: Theme.px(12)
             }
         }
     }
@@ -71,7 +71,7 @@ Column {
     AbstractButton {
         id: sum
         width: root.width
-        implicitHeight: 20
+        implicitHeight: Theme.px(20)
         Accessible.name: "Steps: " + line.text
         HoverHandler { cursorShape: Qt.PointingHandCursor }
         onClicked: {
@@ -82,7 +82,7 @@ Column {
             spacing: 6
             Icon {
                 name: "right"
-                size: 12
+                size: Theme.px(12)
                 color: Theme.fgMuted
                 rotation: root.open ? 90 : 0
                 Behavior on rotation { NumberAnimation { duration: Theme.fast } }
@@ -167,8 +167,8 @@ Column {
                                     width: 14
                                     height: 16
                                     Spinner { visible: item.s.status === "running"; anchors.centerIn: parent }
-                                    Icon { visible: item.s.status === "error"; name: "x"; size: 12; color: Theme.danger; anchors.centerIn: parent }
-                                    Icon { visible: item.s.status === "done" && !item.thought && !item.said; name: "check"; size: 12; color: Theme.ok; anchors.centerIn: parent }
+                                    Icon { visible: item.s.status === "error"; name: "x"; size: Theme.px(12); color: Theme.danger; anchors.centerIn: parent }
+                                    Icon { visible: item.s.status === "done" && !item.thought && !item.said; name: "check"; size: Theme.px(12); color: Theme.ok; anchors.centerIn: parent }
                                     Rectangle { visible: item.s.status === "done" && (item.thought || item.said); width: 5; height: 5; radius: 3; color: item.said ? Theme.agentTone : Theme.relay; anchors.centerIn: parent }
                                 }
                                 Column {
@@ -191,7 +191,7 @@ Column {
                                         wrapMode: Text.Wrap
                                         maximumLineCount: 2
                                         elide: Text.ElideRight
-                                        font.pixelSize: item.thought ? Theme.xs : 11
+                                        font.pixelSize: item.thought ? Theme.xs : Theme.px(11)
                                         font.family: item.thought ? Theme.sans : Theme.mono
                                         color: Theme.fgMuted
                                     }
@@ -215,7 +215,7 @@ Column {
                                             width: parent.width - x
                                             text: item.progress ? (parent.v >= 0 ? Math.round(parent.v * 100) + "%" : "") + (item.progress.text ? (parent.v >= 0 ? " · " : "") + item.progress.text : "") : ""
                                             elide: Text.ElideRight
-                                            font.pixelSize: 11
+                                            font.pixelSize: Theme.px(11)
                                             color: Theme.fg2
                                         }
                                     }

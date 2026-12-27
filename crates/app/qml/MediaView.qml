@@ -41,7 +41,7 @@ Rectangle {
         function toggle() { player.playbackState === MediaPlayer.PlayingState ? player.pause() : player.play() }
         anchors.bottom: parent.bottom
         width: parent.width
-        height: 36
+        height: Theme.px(36)
         spacing: 8
         Btn {
             Layout.leftMargin: 4
@@ -52,7 +52,7 @@ Rectangle {
             text: player.playbackState === MediaPlayer.PlayingState ? "Pause" : "Play"
             onClicked: bar.toggle()
         }
-        T { text: Hub.elapsed(player.position) + " / " + Hub.elapsed(player.duration); font.pixelSize: 11; color: Theme.fg2 }
+        T { text: Hub.elapsed(player.position) + " / " + Hub.elapsed(player.duration); font.pixelSize: Theme.px(11); color: Theme.fg2 }
         Slider {
             Layout.fillWidth: true
             to: Math.max(1, player.duration)

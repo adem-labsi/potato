@@ -34,12 +34,12 @@ Item {
         anchors.centerIn: parent
         spacing: 14
         Rectangle {
-            width: 48
-            height: 48
+            width: Theme.px(48)
+            height: Theme.px(48)
             radius: 11
             color: Theme.accent
             anchors.horizontalCenter: parent.horizontalCenter
-            Icon { name: "bot"; size: 28; color: "#ffffff"; anchors.centerIn: parent }
+            Icon { name: "bot"; size: Theme.px(28); color: "#ffffff"; anchors.centerIn: parent }
         }
         Row {
             spacing: 8
@@ -65,7 +65,7 @@ Item {
             spacing: 14
             RowLayout {
                 spacing: 8
-                Icon { name: "alert"; size: 18; color: Theme.danger }
+                Icon { name: "alert"; size: Theme.px(18); color: Theme.danger }
                 T { text: "Agent Hub isn't running"; font.pixelSize: Theme.lg; font.weight: Font.DemiBold }
             }
             Rectangle {
@@ -81,7 +81,7 @@ Item {
                     boundsBehavior: Flickable.StopAtBounds
                     clip: true
                     ScrollBar.vertical: Bar {}
-                    Rich { id: log; x: 8; y: 7; width: parent.width - 20; rich: false; wrapMode: TextEdit.WrapAnywhere; text: Hub.stageDetail; font.family: Theme.mono; font.pixelSize: 12 }
+                    Rich { id: log; x: 8; y: 7; width: parent.width - 20; rich: false; wrapMode: TextEdit.WrapAnywhere; text: Hub.stageDetail; font.family: Theme.mono; font.pixelSize: Theme.px(12) }
                 }
             }
             RowLayout {
@@ -110,10 +110,10 @@ Item {
                 spacing: 8
                 Rectangle {
                     implicitWidth: 26
-                    implicitHeight: 26
+                    implicitHeight: Theme.px(26)
                     radius: 6
                     color: Theme.accent
-                    Icon { name: "bot"; size: 16; color: "#ffffff"; anchors.centerIn: parent }
+                    Icon { name: "bot"; size: Theme.px(16); color: "#ffffff"; anchors.centerIn: parent }
                 }
                 T { text: "Agent Hub"; font.pixelSize: Theme.lg; font.weight: Font.DemiBold }
             }
