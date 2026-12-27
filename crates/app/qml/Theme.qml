@@ -1,38 +1,41 @@
-// Colours and sizes of Agent Hub: near-black chrome, small radii, ArtCraft blue for actions.
+// Colours and sizes of Agent Hub: the colours of the user's Zen browser (its default dark theme: #17171a
+// chrome, #131313 behind pages, #1c1c1c dialogs) with their system accent, small radii.
 pragma Singleton
 import QtQuick
 import QtCore
 import AgentHub
 
 QtObject {
-    readonly property color bg: "#050505"
-    readonly property color surface: "#0a0a0a"
-    readonly property color card: "#101010"
-    readonly property color raised: "#1c1c1c"
-    readonly property color muted: "#191919"
-    readonly property color strip: "#161616"
-    readonly property color tabActive: "#2a2a2a"
-    readonly property color input: "#000000"
-    readonly property color line: "#171717"
-    readonly property color lineStrong: "#262626"
-    readonly property color dialogLine: "#2e2e2e"
-    readonly property color dialogHead: "#202020"
+    readonly property color bg: "#131313"
+    readonly property color surface: "#17171a"
+    readonly property color card: "#1c1c1c"
+    readonly property color raised: "#2a2a2d"
+    readonly property color muted: "#2e2e31"
+    readonly property color strip: "#1f1f22"
+    readonly property color tabActive: "#3a3a3d"
+    readonly property color input: "#101010"
+    readonly property color line: "#26262a"
+    readonly property color lineStrong: "#3a3a3e"
+    readonly property color dialogLine: "#454c4f"
+    readonly property color dialogHead: "#1f1f22"
 
-    readonly property color fg: "#ededed"
-    readonly property color fg2: "#c9c9c9"
-    readonly property color fgMuted: "#9a9a9a"
+    readonly property color fg: "#fbfbfe"
+    readonly property color fg2: "#c8c8cc"
+    readonly property color fgMuted: "#8f8f9d"
 
-    readonly property color accent: "#4074e0"
-    readonly property color accentHover: "#4f82ec"
-    readonly property color select: "#336bde"
-    readonly property color accentSoft: "#7992f0"
+    readonly property color accent: "#3daee9"
+    /// text and marks drawn on the accent colour (dark, as the accent is light)
+    readonly property color accentText: "#0b1a22"
+    readonly property color accentHover: "#5cbaec"
+    readonly property color select: "#3daee9"
+    readonly property color accentSoft: "#64beed"
     readonly property color ok: "#3ecf8e"
-    readonly property color info: "#6f9bff"
+    readonly property color info: "#64beed"
     readonly property color warn: "#f0a030"
     readonly property color danger: "#e5534b"
     readonly property color relay: "#b39dfa"
-    readonly property color ring: "#8fb3ff"
-    readonly property color userBubble: "#172240"
+    readonly property color ring: "#64beed"
+    readonly property color userBubble: "#1e3f51"
     readonly property color relayBubble: "#211c33"
     readonly property color error: "#fca5a5"
     // parts of an agent's reply, each with its colour and a label

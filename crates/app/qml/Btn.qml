@@ -16,7 +16,7 @@ AbstractButton {
     property bool pill: primary || solidDanger
     property string tip: iconOnly ? text : ""
     property bool iconOnly: false
-    property color fg: primary || solidDanger ? "#ffffff" : danger ? "#ff9b94" : ghost && !hovered ? Theme.fg2 : Theme.fg
+    property color fg: primary ? Theme.accentText : solidDanger ? "#ffffff" : danger ? "#ff9b94" : ghost && !hovered ? Theme.fg2 : Theme.fg
 
     implicitHeight: Theme.px(small ? 24 : 28)
     implicitWidth: iconOnly ? implicitHeight : row.implicitWidth + (pill ? 28 : 20)

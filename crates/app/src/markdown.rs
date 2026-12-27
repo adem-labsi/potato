@@ -3,7 +3,7 @@ use crate::links::{anchor, escape, linkify, safe_href};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream};
 use serde_json::{json, Value};
 
-const CODE: &str = "<span style=\"font-family:'ComicShannsMono Nerd Font Mono','JetBrains Mono',monospace;background-color:#000000;\">";
+const CODE: &str = "<span style=\"font-family:'ComicShannsMono Nerd Font Mono','JetBrains Mono',monospace;background-color:#101010;\">";
 
 struct Out<'a> {
     me: &'a str,

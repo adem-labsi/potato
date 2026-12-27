@@ -495,7 +495,7 @@ Rectangle {
                         font.pixelSize: Theme.px(14)
                         selectByMouse: true
                         selectionColor: Theme.select
-                        selectedTextColor: "#ffffff"
+                        selectedTextColor: Theme.accentText
                         leftPadding: 6
                         rightPadding: 12
                         topPadding: 8

@@ -162,7 +162,7 @@ pub fn linkify(text: &str, me: &str, web: bool) -> String {
 }
 
 pub fn anchor(href: &str, inner: &str) -> String {
-    format!("<a href=\"{}\" style=\"color:#6f9bff;\">{inner}</a>", escape(href))
+    format!("<a href=\"{}\" style=\"color:#64beed;\">{inner}</a>", escape(href))
 }
 
 #[cfg(test)]

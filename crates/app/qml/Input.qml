@@ -15,7 +15,7 @@ TextField {
     color: Theme.fg
     placeholderTextColor: Theme.fgMuted
     selectionColor: Theme.select
-    selectedTextColor: "#ffffff"
+    selectedTextColor: Theme.accentText
     selectByMouse: true
     font.family: Theme.sans
     font.pixelSize: Theme.md

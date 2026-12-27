@@ -16,6 +16,6 @@ Rectangle {
         text: root.text
         font.pixelSize: Theme.px(11)
         font.weight: Font.DemiBold
-        color: root.tone === "accent" ? "#ffffff" : root.tone === "ok" ? "#9ff0c9" : root.tone === "warn" ? "#ffd18a" : root.tone === "err" ? "#ffb1ab" : Theme.fg2
+        color: root.tone === "accent" ? Theme.accentText : root.tone === "ok" ? "#9ff0c9" : root.tone === "warn" ? "#ffd18a" : root.tone === "err" ? "#ffb1ab" : Theme.fg2
     }
 }

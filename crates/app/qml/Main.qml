@@ -22,7 +22,7 @@ ApplicationWindow {
         button: Theme.card
         buttonText: Theme.fg
         highlight: Theme.select
-        highlightedText: "#ffffff"
+        highlightedText: Theme.accentText
         toolTipBase: Theme.raised
         toolTipText: Theme.fg
         mid: Theme.lineStrong

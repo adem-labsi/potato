@@ -12,7 +12,7 @@ Rectangle {
     gradient: service ? blue : null
     Gradient {
         id: blue
-        GradientStop { position: 0; color: "#4074e0" }
+        GradientStop { position: 0; color: Theme.accent }
         GradientStop { position: 1; color: "#7a5af5" }
     }
     T {

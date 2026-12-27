@@ -100,7 +100,7 @@ Rectangle {
                                     radius: q.d.multi ? 3 : height / 2
                                     color: opt.on ? Theme.select : "transparent"
                                     border.color: opt.on ? Theme.select : Theme.fgMuted
-                                    Icon { visible: opt.on; name: "check"; size: Theme.px(11); color: "#ffffff"; anchors.centerIn: parent }
+                                    Icon { visible: opt.on; name: "check"; size: Theme.px(11); color: Theme.accentText; anchors.centerIn: parent }
                                 }
                                 Column {
                                     id: words

@@ -14,6 +14,6 @@ Rectangle {
         anchors.centerIn: parent
         name: "check"
         size: Theme.px(12)
-        color: "#ffffff"
+        color: Theme.accentText
     }
 }

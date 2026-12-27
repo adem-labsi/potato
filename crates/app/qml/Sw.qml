@@ -36,7 +36,7 @@ AbstractButton {
                 radius: 7
                 y: 3
                 x: root.on ? 17 : 3
-                color: root.on ? "#ffffff" : Theme.fg2
+                color: root.on ? Theme.accentText : Theme.fg2
                 Behavior on x { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
             }
         }

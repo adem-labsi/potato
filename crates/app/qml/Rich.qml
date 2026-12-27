@@ -13,7 +13,7 @@ TextEdit {
     wrapMode: TextEdit.Wrap
     color: Theme.fg
     selectionColor: Theme.select
-    selectedTextColor: "#ffffff"
+    selectedTextColor: Theme.accentText
     font.family: Theme.sans
     font.pixelSize: Theme.md
     onLinkActivated: href => Hub.openLink(href)
