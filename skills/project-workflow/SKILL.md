@@ -54,7 +54,7 @@ README.md AGENTS.md PLAN.md HANDOFF.md   the notes; team/<agent>/STATUS.md for e
 
 - **The sources folder is self-contained.** Every file a source uses lies inside `sources/` (in `media/`) and
   is reached by a relative path: no links to `out/`, `work/`, uploads, the cache or other projects. A clip the
-  edit uses (a rendered shot, a title) is encoded into `sources/media/` (e.g. `media/shots/shot07.mov`), while
+  edit uses (a rendered shot, a title) is encoded into `sources/media/` (e.g. `media/shots/shot07.mp4`), while
   the raw frames stay in `work/`. Uploaded or downloaded material is copied into `sources/media/` before a
   source uses it.
 - `bx.save_scene()` gathers a .blend's outside media into `sources/media/` by itself. Before every delivery,
@@ -74,7 +74,16 @@ README.md AGENTS.md PLAN.md HANDOFF.md   the notes; team/<agent>/STATUS.md for e
   and legal mention the brief asks for, then **Conflicts** (brief vs. current work), **Missing** (asked for, not
   in the work) and **Confirm with the client** (unclear or not supplied).
 - Check figures and wording against the source document, never from memory. Exact supplied text stays
-  exactly as supplied (spelling, diacritics, digits).
+  exactly as supplied (spelling, diacritics, digits). A supplied script (a voice-over, a speech) is used
+  verbatim: weave titles or new lines around it, never rewrite it (ANEP rejected two versions for this).
+- Never invent official things the client does not have: no made-up trophy, emblem, mascot or seal standing
+  for an award or an institution (ANEP rejected a modelled trophy twice). Use the real logo, name and slogan.
+- Don't put facts in the work that the brief doesn't confirm (dates, venues, figures); leave them out and list
+  them under **Confirm with the client**.
+- Make it local: props, newspapers, vehicles, signs and screens belong to the client's country and era (real
+  Algerian titles such as El Khabar or Echorouk, Algérie Poste vans), in the language the brief asks for.
+- Ask for the native pixel size of every screen a piece will play on (LED walls, side screens, a cylinder) and
+  deliver one file per size at exactly those pixels; don't scale one master to all of them.
 - Settle conflicts before the long work (renders, full builds), because every fix afterwards costs a re-run.
 
 ## 4. The user's corrections are rules
@@ -99,6 +108,13 @@ README.md AGENTS.md PLAN.md HANDOFF.md   the notes; team/<agent>/STATUS.md for e
   `agent-hub ask`).
 - Version deliverables: `out/<name>_v07.mp4`. Sources keep one working name (`sources/scenes/shot07.blend`);
   their history is in `backups/` and git.
+- "The source" of a deliverable means the files that make it again from scratch (.blend, .py, project files,
+  assets), not copies of the output. When asked to rebuild lost sources, recover or recreate the generators,
+  prove them by rendering and comparing frames and sound with the delivered file, and change nothing creative
+  (Posta, 23 Dec: shot-split copies of the MP4 and a redesign were both rejected).
+- A folder that is not in git loses every deletion for good. Superseded frames, test renders and drafts may
+  go; ask before deleting sources, tools or anything whose scope is unclear, and don't offer again what the
+  user chose to keep.
 - Scripts, notes, sources and small media go in git. Large media (`work/`, big footage, `out/`) stay out of git
   (list them in `.gitignore`), so say in `README.md` where they are.
 
@@ -123,6 +139,18 @@ README.md AGENTS.md PLAN.md HANDOFF.md   the notes; team/<agent>/STATUS.md for e
   two unbounded Blender workers held the CPU at 97–100 °C).
 - Never stop, suspend or renice a process that isn't yours: check `ps -o pid,args` for your project's path
   first. Keep the shared Blender MCP server for short jobs.
+- Never block the chat on a long wait (`sleep`, `job wait`, `agent-hub wait` with a long timeout): the user
+  sees nothing happen and has interrupted it in both productions ("optimize your flow to work faster"). Start
+  the job, keep working on something else, and let the hub's notice or a background Bash wait tell you when
+  it ends. Report progress instead of sleeping.
+- Everything render-related runs on the GPU, never the CPU: Cycles with OptiX/CUDA (CPU device off), image
+  compositing with CuPy rather than numpy/cv2, encodes with NVENC. Check `nvidia-smi` while a render runs,
+  and say it in every brief to a subagent.
+- Single-threaded renderers (headless Chromium frames, Pillow loops) use about one core each: split them into
+  5–7 workers by frame range instead of one long serial run. The sandbox allows 2048 processes
+  (`/sys/fs/cgroup/pids.max`) and each Chromium takes about 100, so keep at most ~10 Chromium processes across
+  all jobs; past that, launches fail with `pthread_create: Resource temporarily unavailable` or `socket hang up`.
+- After a fix, render only what changed (the shots or frames it touches) and reuse the unchanged parts.
 
 ## 8. QA before you say done
 
@@ -147,12 +175,25 @@ The lead splits the request and gives each agent a part that suits it:
   time, through gpu-run") and where to write: its own folder (`team/<agent>/` or `<part>/`) with a `STATUS.md`.
 - Members never overwrite the lead's working files; the lead reviews and integrates, and says who did what.
 - When an agent stops (limits, user stop), the lead finishes its part from its folder and STATUS.
+- When the user wants speed ("run as many agents as you want", "work as fast as possible"), split the request
+  at once, one subagent or fork per shot or topic, with a shared brief in `team/<version>/BRIEF.md`, and overlap
+  the work (encode finished shots while the GPU renders the rest). Speed never lowers quality or the agreed
+  render settings.
+- Decide sensible defaults yourself and keep working until the result is really good; the user reviews the
+  result, not the process. Ask (with `agent-hub ask`) only before deleting something unclear, or when a fact
+  only the client has is missing, and keep working on the rest meanwhile.
 
-## 10. Online services and credits
+## 10. Online services, credits and research
 
 - Check prices before generating (OpenArt, Magnific) and keep a running total with job ids in `STATUS.md`.
 - Download everything generated into the project right away, named by shot or section and version.
-- For video generation: approve keyframe stills first, then animate them.
+- For video generation: approve keyframe stills first, then animate them. OpenArt generations go to the
+  "Personal Project" unless the user names another.
+- Research and footage hunting happen in the user's own browser through the `browser` MCP (Zen, also Brave):
+  open your own tab, search with Google (web, Images, Videos) and dig old material out of web.archive.org.
+  Don't search with WebSearch or `yt-dlp ytsearch`; once a URL is found, downloading it with `yt-dlp` is fine.
+  Stay read-only there (no sign-ins, posts or setting changes) and tell every subagent that searches the same.
+  Gemini Pro is open in Zen when a second opinion or a TTS voice is needed.
 
 ## 11. Resuming after a limit or a reset
 

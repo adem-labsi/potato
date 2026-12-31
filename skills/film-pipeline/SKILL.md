@@ -15,8 +15,8 @@ MP4 are exports of those files:
 
 | Part | Source file | Export |
 |---|---|---|
-| each 3D shot | `sources/scenes/<shot>.blend` (keyframed, named, live modifiers) | frames in `work/frames/<shot>/`, encoded to `sources/media/shots/<shot>.mov` for the edit |
-| titles, motion graphics | EffectCraft `sources/titles/<name>.ecproj` (or text in the shot's .blend) | RGBA ProRes `sources/media/titles/` |
+| each 3D shot | `sources/scenes/<shot>.blend` (keyframed, named, live modifiers) | frames in `work/frames/<shot>/`, encoded to `sources/media/shots/<shot>.mp4` for the edit |
+| titles, motion graphics | EffectCraft `sources/titles/<name>.ecproj` (or text in the shot's .blend) | RGBA PNG frames or VP9 WebM in `sources/media/titles/` (section 7) |
 | the edit | FilmCraft `sources/edit/<film>.fcproj` (or Blender's video editor in `sources/edit/<film>.blend`) | `out/<film>_v07.mp4` |
 | music edit and mix | SoundCraft `sources/sound/<film>.scraft` | `sources/media/sound/final_mix.wav` |
 | stills, posters, plates | PhotoCraft `sources/images/<name>.psd` with named layers | PNG in `out/` or `sources/media/images/` |
@@ -42,9 +42,25 @@ lives.
 ## 2. Quality bar (from what the clients rejected)
 
 - Photoreal or deliberately stylised, never "PS1": no low-poly primitives, no flat untextured materials.
+  Models have real proportions and small parts (bevels, buttons, screws, labels, grilles); materials are PBR
+  with roughness and wear variation. Check close-up stills of every model before animating it.
+- Render in Cycles (GPU, denoised), never EEVEE, including the test stills you show: "EEVEE makes it feel like
+  a video game" (Posta, 2026-12-30). Save time with samples and the adaptive threshold, not the engine.
 - Every object is grounded: contact shadows, correct perspective, nothing floating. Motivated, cinematic
   light (practicals, haze, rim light), shallow depth of field, real lens character.
-- Cuts and title hits land on beats or downbeats; transitions are short (10–14 frames) and punchy.
+- "Magical" comes from motion and fine particles or glints (graceful eases, light particles that assemble), not
+  from bloom, haze or glow blobs: "glow must glow, not burn".
+- Cuts and title hits land on beats or downbeats. Match the pace to the client: a launch film takes short,
+  punchy transitions (10–14 frames); an institutional film is calm (below).
+- Institutional clients (Posta "premium" notes): professional, never cartoonish or YouTube-style. No glitch
+  effects on numbers, no bouncy pop-ins, whip pans or dutch angles; dark caption plates, not pastel stickers;
+  numbers and key elements get time on screen; fewer, softer sound effects; no camera cut inside a sentence;
+  sections feel like one connected space; end on an animated logo. Officials (a president, a director
+  general) are each shown alone and big, never side by side.
+- Every element in a scene has a purpose: a cable connects two visible things the scene is about, nothing
+  runs to the sky, the empty floor or through a wall.
+- The client's logo is not pasted into every scene (screens, posters, billboards): it is an accent or a
+  transition, and the full official lockup, tagline included, closes the film.
 - Music is professional and fits the brief: never childish, no chiptune; drops and final hits where planned.
 - Titles have designed entrances and exits; text is exactly as supplied, fully inside title-safe on held frames,
   nothing crosses it. Arabic is shaped correctly (arabic-text skill).
@@ -91,8 +107,13 @@ Each shot's frame range lives in its own .blend (scene start/end, markers), not 
 - For harder Arabic reads use `--model /cache/models/faster-whisper-large-v3-turbo` (cached, used for the Posta
   voice-over); `medium` is the quick default.
 - With a human read, extend shot holds to fit the voice and keep music hits on their picture moments.
-- With TTS: put the style in the request's metadata, not in the text; don't mix voices/models between lines
-  (they differ in pitch); re-transcribe the final take to confirm every word.
+- With TTS: put the style in the request's metadata, not in the text (Gemini TTS: `POST v1beta/interactions`
+  with the style in `annotations:[{type:"speech_metadata",style}]`; in the text it gets read aloud); generate
+  the whole script as one take, since voices and models differ in pitch between lines; re-transcribe the final
+  take to confirm every word. When the API answers 503/429, the local Whisper above still aligns it.
+- The voice drives the edit: each scene shows what the voice says at that moment (split a sentence into
+  several shots if needed), each title appears with its spoken phrase, and visual events (a reveal, a wall
+  breaking) land on their word. Never cut a voice clip before its last sound.
 
 ## 6. Blender renders
 
@@ -108,22 +129,31 @@ Each shot's frame range lives in its own .blend (scene start/end, markers), not 
 - Numbers from Posta (RTX 4070 laptop, 8 GB): per-frame time is mostly scene evaluation, so 16 samples with
   adaptive threshold .08 instead of 32 saved 15 % at 1.2/255 difference. Two workers fill the GPU (≈4–5 s per
   frame overall); three run out of memory; heavy shots need the GPU alone.
-- Encode each finished shot for the edit: `bash $S/video/encode.sh 'work/frames/shot07/%04d.png' sources/media/shots/shot07.mov --prores --fps 25`.
+- Encode each finished shot for the edit: `bash $S/video/encode.sh 'work/frames/shot07/%04d.png' sources/media/shots/shot07.mp4 --fps 25 --crf 12`
+  (an opaque shot needs no alpha; FilmCraft can't show ffmpeg's alpha ProRes, section 7).
 - To re-render a shot, move its frame folder out first (to `work/old/<tag>/`). Before assembling,
   compare frame dates with the scene file's date: frames rendered before a scene change are stale.
 
 ## 7. Titles and overlays
 
 - Make titles in EffectCraft (`sources/titles/<name>.ecproj`): text layers with keyframed entrances and exits, so the
-  wording, timing and position can be changed by hand. Render RGBA, encode with
-  `bash $S/video/encode.sh 'work/titles/t_main/t_main_%04d.png' sources/media/titles/t_main.mov --prores --fps 24` if it
-  doesn't export ProRes itself, and place the clip in the FilmCraft edit. Titles that belong to a 3D shot are
+  wording, timing and position can be changed by hand. Render RGBA frames and place them in the FilmCraft
+  edit as a PNG sequence or a VP9 WebM with alpha (see "Alpha in FilmCraft" below). Titles that belong to a 3D shot are
   text objects in its .blend.
 - Arabic must be shaped correctly: check EffectCraft's or Blender's result against the arabic-text skill. Only
   when neither shapes it right, use an HTML/CSS page rendered by headless Chromium
   (`node $S/titles/render.js sources/titles/t_main.html work/titles/t_main --samples 8`, start from
   `titles/example.html`; contract: `window.META`, `window.setTime(frame)`, `window.ready`). Keep that page
   short, with the text and times at the top where the user can change them; it is then the title's source.
+  Each Chromium render uses about one core: split it into 5–7 workers by frame range and keep the total
+  Chromium count low (project-workflow, section 7).
+- **Alpha in FilmCraft (0.21):** it shows ffmpeg-made ProRes 4444 with alpha (what `encode.sh --prores`
+  writes) as fully invisible, and can't open qtrle or PNG-in-MOV. For overlays in a FilmCraft edit, import the
+  RGBA PNG sequence (set the preference `media.indeterminateTimebase` to the real fps first; the default is
+  29.97 drop-frame) or a VP9 WebM with alpha (`ffmpeg -framerate 24 -i %04d.png -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 0 -crf 20 t.webm`).
+  An alpha MOV the user will open in FilmCraft is exported from FilmCraft itself (`file.exportMedia`, format
+  prores, proresProfile 4444, alpha true) and checked over a background with `render_frame`.
+  `encode.sh --prores` stays for other editors (Resolve, Premiere).
 - `node $S/titles/safe.js sources/titles/t_main.html` checks an HTML title's held frame is inside title-safe; for
   EffectCraft titles check a rendered held frame on the contact sheet.
 - Arabic main text, small Latin line under it, years as digits; Arabic reveals run right to left, never split
@@ -131,13 +161,18 @@ Each shot's frame range lives in its own .blend (scene start/end, markers), not 
 
 ## 8. Assembly and encodes
 
-- Assemble in the FilmCraft project (or Blender's video editor): shot frames and ProRes overlays as clips, the
+- Assemble in the FilmCraft project (or Blender's video editor): shot clips and alpha overlays (PNG sequences or WebM) as clips, the
   mix as the sound track. Grade and add grain or a vignette there at the end, once, over everything, as
   adjustable effects. Export the master from the project.
 - `bash $S/video/encode.sh out/film_v07_master.mov out/film_v07.mp4 --fps 25`: H.264 High, BT.709 tags,
   +faststart; NVENC on the GPU when it works, x264 otherwise. Wrap whole-film encodes in `gpu-run`. It also
   takes a frame pattern (`'work/frames/shot07/%04d.png' … --audio sources/media/sound/final_mix.wav`) for previews of a single shot.
 - `--share` makes the WhatsApp/e-mail copy (1280×720, small). Deliver both.
+- Never encode a frame sequence with `-frames:v N` and an audio input in the same ffmpeg command: it cut the
+  AAC track short twice (22.5 s of 24; 1.47 s of 3). Encode the picture with `-an`, then mux the sound in a
+  second pass (`-c:v copy`, the WAV with `-af apad -t <duration>`), and check with `video_report.py --lufs`.
+- Screens with their own pixel sizes (LED walls, side screens) each get a file at exactly their native size,
+  reframed for that shape rather than scaled from the 16:9 master.
 - The mix belongs in the FilmCraft edit; to put a mix under an already exported picture: `ffmpeg -i picture.mp4 -i mix.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 320k out/film_v07.mp4`.
 
 ## 9. QA (before anything is shown)
@@ -154,6 +189,8 @@ and every fix of this version really present (sample frames around each revision
 
 ## 10. Footage from outside
 
+- Find footage in the user's browser (project-workflow, section 10): Google Videos and Images, and
+  web.archive.org for old local sites and ads.
 - Archive clips: `yt-dlp -f 'bv*[height<=720]+ba/b[height<=720]' URL` (`yt-dlp -U` if a site changed); keep the
   source URLs in `sources/media/archive/SOURCES.md`; the clips go in `sources/media/archive/`. Pillarbox 4:3 with a blurred fill; add grain to match.
 - AI clips (OpenArt and others): approve a keyframe still first, then image-to-video; keep job ids and credits

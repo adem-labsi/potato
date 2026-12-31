@@ -59,6 +59,8 @@ model and animation, not the script that first built it:
 - `--factory-startup` drops prefs → Cycles runs on CPU; call `bx.enable_gpu()` in every headless Cycles script.
 - Blender 5.3: engine `BLENDER_EEVEE`; `Action.fcurves` gone → channelbag via `bx.fcurves(obj)`; `scene.node_tree` gone → `scene.compositor_effects` (`bx.comp_effect`); Glare/Menu options are menu input sockets (`bx.menu`).
 - Saturated colours under AgX: dark linear base (≤0.35) + saturated emission + bloom.
+- Client work renders in Cycles (GPU, denoised), test stills included; EEVEE "feels like a video game". Cut time with samples (16 + adaptive .08 matched 32 at 1.2/255) and parallel workers, not the engine or the resolution.
+- Realism over primitives: real proportions, bevels, small parts (buttons, screws, labels, grilles), PBR roughness/wear variation, objects grounded with contact shadows; check a close-up still of each model before animating. Glow should glow, not burn: magic comes from motion and fine particles, not bloom blobs.
 - bmesh primitives need an explicit UV layer + `calc_uvs=True`; colour sockets need RGBA 4-tuples.
 - Compare bpy objects with `==`, never `is`; don't shadow module names (`import math as _m`).
 - Geometry Nodes: realize instances before BoundBox / `to_mesh()` checks; Noise `W` exists only in 4D; inspect enabled sockets.
